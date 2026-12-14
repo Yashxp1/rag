@@ -18,7 +18,7 @@ export function DocumentsSection({
 }: DocumentsSectionProps) {
   // Document list
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [loadingDocs, setLoadingDocs] = useState(true);
 
   // Upload state
   const [file, setFile] = useState<File | null>(null);
@@ -43,9 +43,12 @@ export function DocumentsSection({
   // Chats list for dropdowns
   const [chats, setChats] = useState<ChatItem[]>([]);
 
+  const documentsRequest = React.useRef(0);
+  const inspectRequest = React.useRef(0);
   const loadDocuments = useCallback(async () => {
-    setLoadingDocs(true);
+    const request = ++documentsRequest.current;
     const res = await executeApiCall(serverUrl, "/api/documents", { method: "GET" }, onLog);
+    if (request !== documentsRequest.current) return;
     if (res.ok && res.data && typeof res.data === "object" && "documents" in (res.data as Record<string, unknown>)) {
       setDocuments((res.data as { documents: DocumentItem[] }).documents || []);
     }
@@ -60,12 +63,31 @@ export function DocumentsSection({
   }, [serverUrl, onLog]);
 
   useEffect(() => {
-    loadDocuments();
-    loadChats();
+    const timer = setTimeout(() => {
+      void loadDocuments();
+      void loadChats();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [loadDocuments, loadChats]);
+
+  useEffect(() => {
+    if (!documents.some(doc => ["QUEUED", "PROCESSING"].includes(doc.status))) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await loadDocuments();
+      if (!stopped) timer = setTimeout(poll, 5000);
+    };
+    timer = setTimeout(poll, 5000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [documents, loadDocuments]);
 
   // Inspect specific document details
   const handleInspectDocument = async (id: string) => {
+    const request = ++inspectRequest.current;
     if (inspectDocId === id) {
       setInspectDocId(null);
       setInspectDocData(null);
@@ -74,6 +96,7 @@ export function DocumentsSection({
     setInspectDocId(id);
     setLoadingInspect(true);
     const res = await executeApiCall(serverUrl, `/api/documents/${id}`, { method: "GET" }, onLog);
+    if (request !== inspectRequest.current) return;
     setInspectDocData(res.data);
     setLoadingInspect(false);
   };
@@ -125,7 +148,7 @@ export function DocumentsSection({
 
     const res = await executeApiCall(
       serverUrl,
-      `/api/chats/${linkChatId}/documents`,
+      `/api/chats/${encodeURIComponent(linkChatId)}/documents`,
       {
         method: "POST",
         body: { documentId: linkDocId },
@@ -140,6 +163,8 @@ export function DocumentsSection({
     await loadDocuments();
   };
 
+  const uploaded = uploadResponse as { chatId?: string; documentId?: string } | null;
+  const uploadedDoc = documents.find(doc => doc.id === uploaded?.documentId);
   const getStatusBadge = (status: string) => {
     switch (status) {
       case "DONE":
@@ -174,6 +199,7 @@ export function DocumentsSection({
         <button
           type="button"
           onClick={() => {
+            setLoadingDocs(true);
             loadDocuments();
             loadChats();
           }}
@@ -207,7 +233,7 @@ export function DocumentsSection({
                 className="w-full text-xs p-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:bg-zinc-100 dark:file:bg-zinc-800 file:text-zinc-800 dark:file:text-zinc-200 file:cursor-pointer"
               />
               <p className="text-[11px] text-zinc-500 mt-1">
-                Supported: PDF, DOCX, PPTX, XLSX, TXT, MD, WAV (audio whisper), MP4/AVI (video frames + audio)
+                Up to 50 MiB. Supported: PDF, DOCX, PPTX, XLSX, TXT, MD, WAV (audio whisper), MP4/AVI (video frames + audio)
               </p>
             </div>
 
@@ -264,6 +290,15 @@ export function DocumentsSection({
           {/* Upload Server Response (Displays ALL response content) */}
           {uploadResponse !== null && (
             <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              {uploaded?.chatId && onSelectChatForQuery && (
+                <button type="button" className="mb-2 text-xs underline disabled:no-underline disabled:opacity-60"
+                  disabled={uploadedDoc?.status !== "DONE"}
+                  onClick={() => onSelectChatForQuery(uploaded.chatId!)}>
+                  {uploadedDoc?.status === "DONE" ? "Chat with this document" :
+                    uploadedDoc?.status === "FAILED" ? "Processing failed. Check the file and retry." :
+                    "Indexing document..."}
+                </button>
+              )}
               <ApiResponseViewer
                 data={uploadResponse}
                 status={uploadStatus}

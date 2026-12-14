@@ -24,7 +24,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     contentType: "multipart/form-data",
     requestBody: "FormData: { document: File (pdf, docx, pptx, xlsx, txt, md, wav, mp4, etc.), chatId?: string }",
     description:
-      "Upload a document, audio, or video file to Supabase storage, record in database with QUEUED status, and enqueue to BullMQ for asynchronous chunking/embedding or video frame analysis.",
+      "Upload a document, audio, or video file to local storage, record in database with QUEUED status, and enqueue to BullMQ for asynchronous chunking/embedding or video frame analysis.",
     responseSample: JSON.stringify(
       {
         success: true,
