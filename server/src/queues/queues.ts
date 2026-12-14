@@ -1,10 +1,10 @@
 import { Queue } from "bullmq";
-import { redis } from "../config/redis";
+import { connection } from "../config/redis";
 
 export const uploadQueue = new Queue("uploads", {
-  connection: redis,
+  connection: { ...connection, maxRetriesPerRequest: 1, enableOfflineQueue: false },
 });
 
 export const extractFramesQueue = new Queue("extract-frames", {
-  connection: redis,
+  connection: { ...connection, maxRetriesPerRequest: 1, enableOfflineQueue: false },
 });
