@@ -1,6 +1,6 @@
 import { ApiCallLog } from "./types";
 
-export const DEFAULT_SERVER_URL = "http://localhost:4001";
+export const DEFAULT_SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "http://localhost:4001";
 
 export interface RequestOptions {
   method?: string;
@@ -28,6 +28,7 @@ export async function executeApiCall(
   try {
     const fetchOptions: RequestInit = {
       method,
+      signal: AbortSignal.timeout(method === "GET" ? 15000 : 180000),
     };
 
     if (options.isFormData) {

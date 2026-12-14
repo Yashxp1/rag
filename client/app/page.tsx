@@ -24,33 +24,20 @@ export default function Home() {
     setApiLogs((prev) => [log, ...prev].slice(0, 50));
   }, []);
 
-  // Ping server health
+  const healthRequest = React.useRef(0);
   const checkHealth = useCallback(async () => {
-    setServerStatus("checking");
-    const res = await executeApiCall(serverUrl, "/api/health", { method: "GET" }, handleLog);
-    if (res.ok && res.status === 200) {
-      setServerStatus("online");
-      setHealthData(res.data as ServerHealth);
-    } else {
-      // Fallback check against /api/chats
-      const chatsRes = await executeApiCall(serverUrl, "/api/chats", { method: "GET" }, handleLog);
-      if (chatsRes.ok) {
-        setServerStatus("online");
-        setHealthData({
-          success: true,
-          status: "online",
-          uptime: 0,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        setServerStatus("offline");
-        setHealthData(null);
-      }
-    }
+    const request = ++healthRequest.current;
+    const res = await executeApiCall(serverUrl, "/api/health", {}, handleLog);
+    if (request !== healthRequest.current) return;
+    const health = res.data as ServerHealth | null;
+    const online = res.ok && health?.status === "online";
+    setServerStatus(online ? "online" : "offline");
+    setHealthData(online ? health : null);
   }, [serverUrl, handleLog]);
 
   useEffect(() => {
-    checkHealth();
+    const timer = setTimeout(checkHealth, 350);
+    return () => clearTimeout(timer);
   }, [checkHealth]);
 
   const handleSelectRouteFromReference = (route: ApiRouteInfo) => {
@@ -101,7 +88,13 @@ export default function Home() {
               <input
                 type="text"
                 value={serverUrl}
-                onChange={(e) => setServerUrl(e.target.value)}
+                onChange={(e) => {
+                  healthRequest.current++;
+                  setServerStatus("checking");
+                  setHealthData(null);
+                  setSelectedChatIdForQuery("");
+                  setServerUrl(e.target.value.trim());
+                }}
                 placeholder="http://localhost:4001"
                 className="font-mono text-xs text-zinc-900 dark:text-zinc-100 bg-transparent focus:outline-none w-44"
               />
@@ -220,7 +213,7 @@ export default function Home() {
       </header>
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
+      <main key={serverUrl} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
         {serverStatus === "offline" && (
           <div className="mb-5 p-3 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
