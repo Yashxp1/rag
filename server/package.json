@@ -17,6 +17,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "test": "bun test",
+    "pinecone:setup": "bun src/scripts/setup-pinecone.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
