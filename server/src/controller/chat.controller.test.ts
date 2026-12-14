@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Request, Response } from "express";
 
 const mockPrisma = {
+  document: { findMany: mock(async () => [{ id: "doc-1" }]) },
+  message: { createMany: mock(async () => ({ count: 2 })) },
   chat: {
     create: mock(async () => ({ id: "chat-1", title: "New Chat" })),
     findUnique: mock(async () => null as unknown),
     findMany: mock(async () => []),
   },
   chatDocument: {
-    create: mock(async () => ({
+    upsert: mock(async () => ({
       id: "cd-1",
       chatId: "chat-1",
       documentId: "doc-1",
@@ -22,18 +24,19 @@ mock.module("../config/prisma", () => ({
 }));
 
 mock.module("../lib/search-vectors", () => ({
-  indexQuery: mock(async () => ({ matches: [] })),
+  indexQuery: mock(async () => ({ matches: [{ metadata: { text: "passage" } }] })),
 }));
 
 mock.module("../services/ai/embeddings", () => ({
   createEmbeddings: mock(async () => [0.1, 0.2, 0.3]),
 }));
 
+const model = mock(async () => "mocked reply");
 mock.module("../services/ai/ollama", () => ({
-  ollamaModel: mock(async () => "mocked reply"),
+  ollamaModel: model,
 }));
 
-const { createChat, getChatMessages, attachDocumentToChat } =
+const { sendMessage, createChat, getChatMessages, attachDocumentToChat } =
   await import("./chat.controller");
 
 // Helper to create a minimal fake Express Response
@@ -55,9 +58,10 @@ function createMockRes() {
 
 describe("chat.controller", () => {
   beforeEach(() => {
+    model.mockClear();
     mockPrisma.chat.create.mockClear();
     mockPrisma.chat.findUnique.mockClear();
-    mockPrisma.chatDocument.create.mockClear();
+    mockPrisma.chatDocument.upsert.mockClear();
   });
 
   test("createChat defaults title to 'New Chat' and returns 201", async () => {
@@ -104,6 +108,52 @@ describe("chat.controller", () => {
       success: false,
       message: "chatId and documentId are required",
     });
-    expect(mockPrisma.chatDocument.create).not.toHaveBeenCalled();
+    expect(mockPrisma.chatDocument.upsert).not.toHaveBeenCalled();
+  });
+
+  test("rejects blank messages before retrieval", async () => {
+    const res = createMockRes();
+    await sendMessage({ body: { message: "  " } } as Request, res);
+    expect(res.statusCode).toBe(400);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  test("does not query unrelated documents when a chat has no ready documents", async () => {
+    mockPrisma.chat.findUnique.mockResolvedValueOnce({ messages: [] });
+    mockPrisma.document.findMany.mockResolvedValueOnce([]);
+    const res = createMockRes();
+    await sendMessage({ body: { message: "question", chatId: "c" } } as Request, res);
+    expect(res.statusCode).toBe(409);
+    expect(mockPrisma.document.findMany).toHaveBeenCalledWith({
+      where: { status: "DONE", chatDocuments: { some: { chatId: "c" } } },
+      select: { id: true },
+    });
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  test("loads latest ten messages and restores chronological order", async () => {
+    mockPrisma.chat.findUnique.mockResolvedValueOnce({ messages: [
+      { role: "ASSISTANT", content: "answer" }, { role: "USER", content: "first" },
+    ] });
+    const res = createMockRes();
+    await sendMessage({ params: { chatId: "c" }, body: { message: "next" } } as unknown as Request, res);
+    expect(res.statusCode).toBe(201);
+    expect(mockPrisma.chat.findUnique).toHaveBeenCalledWith({
+      where: { id: "c" },
+      select: { messages: { take: 10, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { role: true, content: true } } },
+    });
+    expect(model).toHaveBeenCalledWith("next", [
+      { role: "user", content: "first" }, { role: "assistant", content: "answer" },
+    ], "passage");
+  });
+
+  test("new library chats retain their ready sources", async () => {
+    const res = createMockRes();
+    await sendMessage({ body: { message: "question" } } as Request, res);
+    expect(res.statusCode).toBe(201);
+    expect(mockPrisma.chat.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ chatDocuments: { create: [{ documentId: "doc-1" }] } }),
+    });
   });
 });
