@@ -1,287 +1,842 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { DEFAULT_SERVER_URL, executeApiCall } from "./api";
-import { ApiCallLog, ApiRouteInfo, ServerHealth } from "./types";
-import { AVAILABLE_API_ROUTES } from "./routes-data";
-import { ApiRoutesSection } from "./components/ApiRoutesSection";
-import { ChatSection } from "./components/ChatSection";
-import { DocumentsSection } from "./components/DocumentsSection";
-import { ChatsManagerSection } from "./components/ChatsManagerSection";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import Markdown from "react-markdown";
+import {
+  ArrowUp,
+  ArrowLeft,
+  BookOpen,
+  ChevronDown,
+  CodeXml,
+  FileText,
+  Files,
+  Lightbulb,
+  ListChecks,
+  LoaderCircle,
+  MessageCircle,
+  PanelLeft,
+  Paperclip,
+  Plus,
+  Search,
+  Settings2,
+  Sparkles,
+  Upload,
+  X,
+  AudioLines,
+  Film,
+  RefreshCw,
+  PenLine,
+} from "lucide-react";
+import { DEFAULT_SERVER_URL, executeApiCall, type RequestOptions } from "./api";
+import type { ApiCallLog, ChatItem, DocumentItem } from "./types";
 import { ApiConsoleSection } from "./components/ApiConsoleSection";
+import { Brand, CopyButton, Modal } from "./components/Shared";
+import { Landscape } from "./components/Landscape";
 
-type TabKey = "routes" | "chat" | "documents" | "sessions" | "console";
+type Panel =
+  | "Library"
+  | "Settings"
+  | "Request log"
+  | "Search chats"
+  | "Name a chat"
+  | "File details";
+type Message = { role: "USER" | "ASSISTANT"; content: string };
+const prompts = [
+  {
+    label: "Summarize",
+    icon: FileText,
+    text: "Summarize the main points in my sources.",
+  },
+  {
+    label: "Key insights",
+    icon: Lightbulb,
+    text: "What are the most important insights from these sources?",
+  },
+  {
+    label: "Study questions",
+    icon: ListChecks,
+    text: "Create five study questions based on my sources.",
+  },
+];
+const states = {
+  DONE: "Ready",
+  QUEUED: "Queued",
+  PROCESSING: "Indexing",
+  FAILED: "Failed",
+};
+const pending = (d: DocumentItem) =>
+  d.status === "QUEUED" || d.status === "PROCESSING";
+const message = (e: unknown) =>
+  e instanceof Error ? e.message : "Something went wrong. Please try again.";
 
 export default function Home() {
-  const [serverUrl, setServerUrl] = useState(DEFAULT_SERVER_URL);
-  const [activeTab, setActiveTab] = useState<TabKey>("routes");
-  const [serverStatus, setServerStatus] = useState<"checking" | "online" | "offline">("checking");
-  const [healthData, setHealthData] = useState<ServerHealth | null>(null);
-  const [apiLogs, setApiLogs] = useState<ApiCallLog[]>([]);
-  const [selectedChatIdForQuery, setSelectedChatIdForQuery] = useState<string>("");
+  const [host, setHost] = useState(DEFAULT_SERVER_URL);
+  return <Workspace key={host} host={host} changeHost={setHost} />;
+}
 
-  const handleLog = useCallback((log: ApiCallLog) => {
-    setApiLogs((prev) => [log, ...prev].slice(0, 50));
-  }, []);
+function Workspace({
+  host,
+  changeHost,
+}: {
+  host: string;
+  changeHost: (host: string) => void;
+}) {
+  const [chats, setChats] = useState<ChatItem[]>([]);
+  const [docs, setDocs] = useState<DocumentItem[]>([]);
+  const [active, setActive] = useState("");
+  const [links, setLinks] = useState<string[]>([]);
+  const [lines, setLines] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [operation, setOperation] = useState("");
+  const [error, setError] = useState("");
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [syncError, setSyncError] = useState("");
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [details, setDetails] = useState<DocumentItem>();
+  const [filter, setFilter] = useState("");
+  const [logs, setLogs] = useState<ApiCallLog[]>([]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const syncId = useRef(0);
+  const busy = !!operation;
+  const title = chats.find((c) => c.id === active)?.title || "New chat";
+  const sources = docs.filter((d) => links.includes(d.id));
+  const indexing = docs.some(pending);
+  const waiting = sources.some(pending);
+  const open = (value: Panel | null) => {
+    setPanel(value);
+    setFilter("");
+    setDrawer(false);
+    setError("");
+  };
 
-  const healthRequest = React.useRef(0);
-  const checkHealth = useCallback(async () => {
-    const request = ++healthRequest.current;
-    const res = await executeApiCall(serverUrl, "/api/health", {}, handleLog);
-    if (request !== healthRequest.current) return;
-    const health = res.data as ServerHealth | null;
-    const online = res.ok && health?.status === "online";
-    setServerStatus(online ? "online" : "offline");
-    setHealthData(online ? health : null);
-  }, [serverUrl, handleLog]);
+  const call = useCallback(
+    async <T,>(endpoint: string, options: RequestOptions = {}) => {
+      const result = await executeApiCall(
+        host,
+        "/api/" + endpoint,
+        options,
+        (log) => setLogs((old) => [log, ...old].slice(0, 50)),
+      );
+      const data = result.data as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      } | null;
+      if (!result.ok || !data?.success) {
+        throw new Error(
+          data?.message ||
+            (result.status === 0
+              ? "Could not reach the server. Open Settings to check your connection."
+              : "Unexpected server response. Check the request log in Settings."),
+        );
+      }
+      return data as T;
+    },
+    [host],
+  );
+
+  const refresh = useCallback(async () => {
+    const id = ++syncId.current;
+    let connected = false;
+    try {
+      await call("health");
+      connected = true;
+      if (id !== syncId.current) return;
+      setOnline(true);
+      const [list, files] = await Promise.all([
+        call<{ chats: ChatItem[] }>("chats"),
+        call<{ documents: DocumentItem[] }>("documents"),
+      ]);
+      if (id !== syncId.current) return;
+      setChats(list.chats);
+      setDocs(files.documents);
+      setSyncError("");
+    } catch (e) {
+      if (id !== syncId.current) return;
+      setSyncError(message(e));
+      setOnline(connected);
+    }
+  }, [call]);
 
   useEffect(() => {
-    const timer = setTimeout(checkHealth, 350);
+    const timer = setTimeout(refresh, 0);
     return () => clearTimeout(timer);
-  }, [checkHealth]);
-
-  const handleSelectRouteFromReference = (route: ApiRouteInfo) => {
-    if (route.category === "Chat & Inference") {
-      if (route.path.includes("chats")) {
-        setActiveTab("sessions");
-      } else {
-        setActiveTab("chat");
+  }, [refresh]);
+  useEffect(() => {
+    if (!indexing && !syncError) return;
+    let stopped = false;
+    const poll = async () => {
+      await refresh();
+      if (!stopped) timer = setTimeout(poll, 5000);
+    };
+    let timer = setTimeout(poll, 5000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [indexing, syncError, refresh]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [lines, operation]);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 761px)");
+    const closeDrawer = () => setDrawer(false);
+    desktop.addEventListener("change", closeDrawer);
+    function shortcuts(e: KeyboardEvent) {
+      if (e.key === "Escape") setDrawer(false);
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "k" &&
+        !busy &&
+        !panel
+      ) {
+        e.preventDefault();
+        open("Search chats");
       }
-    } else if (route.category === "Documents & Storage") {
-      setActiveTab("documents");
-    } else {
-      checkHealth();
     }
-  };
+    window.addEventListener("keydown", shortcuts);
+    return () => {
+      window.removeEventListener("keydown", shortcuts);
+      desktop.removeEventListener("change", closeDrawer);
+    };
+  }, [busy, panel]);
 
-  const handleOpenInChatTab = (chatId: string) => {
-    setSelectedChatIdForQuery(chatId);
-    setActiveTab("chat");
-  };
+  async function run(label: string, task: () => Promise<void>) {
+    if (busy) return;
+    setOperation(label);
+    setError("");
+    try {
+      await task();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setOperation("");
+    }
+  }
+  function switchChat(id = "", messages: Message[] = [], ids: string[] = []) {
+    open(null);
+    setActive(id);
+    setLines(messages);
+    setLinks(ids);
+    setDraft("");
+  }
+  function selectChat(id: string) {
+    void run("Opening chat", async () => {
+      const { chat } = await call<{ chat: ChatItem }>(
+        "chats/" + encodeURIComponent(id),
+      );
+      switchChat(
+        id,
+        chat.messages,
+        chat.chatDocuments?.map((l) => l.documentId),
+      );
+    });
+  }
+  async function createChat(title: string) {
+    const { chat } = await call<{ chat: ChatItem }>("chats", {
+      method: "POST",
+      body: { title },
+    });
+    setChats((old) => [chat, ...old]);
+    return chat.id;
+  }
+  function attach(doc: DocumentItem) {
+    void run("Adding file", async () => {
+      const id = active || (await createChat(doc.name.slice(0, 40)));
+      if (!active) setActive(id);
+      await call("chats/" + encodeURIComponent(id) + "/documents", {
+        method: "POST",
+        body: { documentId: doc.id },
+      });
+      setLinks((old) => [...old, doc.id]);
+      open(null);
+    });
+  }
+  function upload(file?: File) {
+    if (!file) return;
+    void run("Uploading " + file.name, async () => {
+      if (file.size > 50 * 1024 * 1024)
+        throw new Error("Choose a file smaller than 50 MiB.");
+      if (!file.size) throw new Error("This file is empty.");
+      const body = new FormData();
+      body.append("document", file);
+      const result = await call<{ chatId: string; documentId: string }>(
+        active ? "upload/chat/" + encodeURIComponent(active) : "upload",
+        { method: "POST", body, isFormData: true },
+      );
+      setActive(result.chatId);
+      setLinks((old) => [...old, result.documentId]);
+      open(null);
+      await refresh();
+    });
+  }
+  function send() {
+    const text = draft.trim();
+    if (!text || busy || waiting) return;
+    if (
+      !active &&
+      online &&
+      !syncError &&
+      !docs.some((d) => d.status === "DONE")
+    ) {
+      open("Library");
+      return;
+    }
+    void run("Thinking", async () => {
+      const response = await call<{ answer: string; chatId: string }>(
+        active ? "chat/" + encodeURIComponent(active) : "chat",
+        { method: "POST", body: { message: text } },
+      );
+      setLines((old) => [
+        ...old,
+        { role: "USER", content: text },
+        { role: "ASSISTANT", content: response.answer },
+      ]);
+      if (!active) {
+        setActive(response.chatId);
+        setLinks(docs.filter((d) => d.status === "DONE").map((d) => d.id));
+        void refresh();
+      }
+      setDraft("");
+    });
+  }
+  const chatList = (query: string) =>
+    chats
+      .filter((c) => c.title.toLowerCase().includes(query.toLowerCase()))
+      .map((c) => (
+        <button
+          className={"navItem " + (c.id === active ? "selected" : "")}
+          key={c.id}
+          disabled={busy}
+          onClick={() => selectChat(c.id)}
+        >
+          <MessageCircle />
+          <span>{c.title}</span>
+        </button>
+      ));
+  const sending = operation === "Thinking";
+  const conversation = !!lines.length || sending;
+  const notice = error || (online && syncError) || "";
+  const issue = notice && (
+    <div role="alert" className="notice">
+      {notice}
+      <button
+        className="icon"
+        aria-label={error ? "Dismiss" : "Retry"}
+        onClick={() => (error ? setError("") : refresh())}
+      >
+        {error ? <X /> : <RefreshCw />}
+      </button>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 flex flex-col font-sans">
-      {/* Top Simple Header */}
-      <header className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Logo & Title */}
-          <div className="flex items-center gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm tracking-tight text-zinc-900 dark:text-zinc-50">
-                  RAG Server Dashboard
-                </span>
-                <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700">
-                  Minimal Console
-                </span>
+    <div
+      className={
+        `shell ` + (collapsed ? "compact " : "") + (drawer ? "drawer" : "")
+      }
+    >
+      {drawer && (
+        <button
+          aria-label="Close menu"
+          className="shade"
+          onClick={() => setDrawer(false)}
+        />
+      )}
+      <aside>
+        <div className="row">
+          <Brand />
+          <button
+            className="icon"
+            aria-label="Collapse sidebar"
+            onClick={() => {
+              setCollapsed(true);
+              setDrawer(false);
+            }}
+          >
+            <PanelLeft />
+          </button>
+        </div>
+        <button
+          className="solid new"
+          disabled={busy}
+          onClick={() => {
+            switchChat();
+            editor.current?.focus();
+          }}
+        >
+          <Plus />
+          New chat
+        </button>
+        <button
+          className="navItem"
+          disabled={busy}
+          onClick={() => open("Search chats")}
+        >
+          <Search />
+          Search chats<kbd>Ctrl K</kbd>
+        </button>
+        <button
+          className="navItem"
+          disabled={busy}
+          onClick={() => open("Library")}
+        >
+          <Files />
+          File library<span className="count">{docs.length}</span>
+        </button>
+        <div className="row recent">
+          Recent chats
+          <button
+            className="icon"
+            title="Create a named chat"
+            aria-label="Create a named chat"
+            disabled={busy}
+            onClick={() => open("Name a chat")}
+          >
+            <PenLine />
+          </button>
+        </div>
+        <div className="chatList">
+          {chatList("")}
+          {!chats.length && (
+            <p className="quiet">
+              {online === false
+                ? "Connect to load your chats."
+                : "Your chats will appear here."}
+            </p>
+          )}
+        </div>
+        <div className="asideBottom">
+          <Link className="navItem" href="/api-reference">
+            <CodeXml />
+            API reference
+          </Link>
+          <button
+            className="navItem"
+            disabled={busy}
+            onClick={() => open("Settings")}
+          >
+            <Settings2 />
+            Settings
+          </button>
+        </div>
+      </aside>
+      <main className="workspace" inert={drawer}>
+        <header className="top">
+          <button
+            className="icon reveal"
+            aria-label="Open sidebar"
+            onClick={() => {
+              setCollapsed(false);
+              setDrawer(window.innerWidth <= 760);
+            }}
+          >
+            <PanelLeft />
+          </button>
+          <span className="title">{title}</span>
+          <button
+            disabled={busy}
+            className="connection"
+            onClick={() => open("Settings")}
+          >
+            <i className={online === null ? "" : online ? "on" : "off"} />
+            {online === null ? "Connecting" : online ? "Connected" : "Offline"}
+          </button>
+          <button
+            className="icon mobile"
+            disabled={busy}
+            aria-label="New chat"
+            onClick={() => switchChat()}
+          >
+            <Plus />
+          </button>
+        </header>
+        <section className={conversation ? "stage conversation" : "stage"}>
+          {conversation ? (
+            <div className="history">
+              <div className="column" role="log">
+                {[
+                  ...lines,
+                  ...(sending ? [{ role: "USER", content: draft }] : []),
+                ].map((m, i) =>
+                  m.role === "USER" ? (
+                    <div key={i} className="userLine">
+                      {m.content}
+                    </div>
+                  ) : (
+                    <article key={i}>
+                      <div className="assistant">
+                        <Sparkles />
+                        Folio
+                      </div>
+                      <div className="answer">
+                        <Markdown skipHtml components={{ img: () => null }}>
+                          {m.content}
+                        </Markdown>
+                      </div>
+                      <CopyButton value={m.content} label="Copy answer" />
+                    </article>
+                  ),
+                )}
+                {sending && (
+                  <div className="assistant">
+                    <LoaderCircle className="spin" />
+                    Reading your sources&hellip;
+                  </div>
+                )}
+                <div ref={end} />
               </div>
-              <p className="text-[11px] text-zinc-500">
-                Bun + Express + Pinecone + Ollama Gemma 3 + Gemini Embeddings
+            </div>
+          ) : (
+            <div className="hero">
+              <Landscape />
+              <h1>
+                {sources.length
+                  ? "What would you like to know?"
+                  : "Ask your files anything"}
+              </h1>
+              <p>
+                {sources.length
+                  ? "Ask about your sources or add another file."
+                  : "Upload a file or choose from your library to get started."}
               </p>
             </div>
-          </div>
-
-          {/* Server URL Input & Connection Status */}
-          <div className="flex items-center flex-wrap gap-2 text-xs">
-            <div className="flex items-center rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1">
-              <span className="text-zinc-400 font-mono text-[11px] mr-1.5">Host:</span>
-              <input
-                type="text"
-                value={serverUrl}
-                onChange={(e) => {
-                  healthRequest.current++;
-                  setServerStatus("checking");
-                  setHealthData(null);
-                  setSelectedChatIdForQuery("");
-                  setServerUrl(e.target.value.trim());
-                }}
-                placeholder="http://localhost:4001"
-                className="font-mono text-xs text-zinc-900 dark:text-zinc-100 bg-transparent focus:outline-none w-44"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={checkHealth}
-              className="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 font-mono text-xs cursor-pointer flex items-center gap-1.5"
-            >
-              <span>Ping</span>
-            </button>
-
-            {/* Status indicator */}
+          )}
+          <div className="column composerWrap">
+            {!panel && issue}
             <div
-              className={`flex items-center gap-1.5 px-2 py-1 rounded border text-xs font-mono font-medium ${
-                serverStatus === "online"
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
-                  : serverStatus === "checking"
-                  ? "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
-                  : "bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800"
-              }`}
+              className={"composer " + (drag ? "drag" : "")}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDrag(true);
+              }}
+              onDragLeave={() => setDrag(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDrag(false);
+                upload(e.dataTransfer.files[0]);
+              }}
             >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  serverStatus === "online"
-                    ? "bg-emerald-500 animate-pulse"
-                    : serverStatus === "checking"
-                    ? "bg-amber-500"
-                    : "bg-rose-500"
-                }`}
-              />
-              <span className="uppercase text-[11px] tracking-wider">
-                {serverStatus === "online"
-                  ? "Online"
-                  : serverStatus === "checking"
-                  ? "Checking..."
-                  : "Offline"}
-              </span>
-              {healthData?.uptime !== undefined && (
-                <span className="text-zinc-500 text-[10px] hidden sm:inline">
-                  ({healthData.uptime}s uptime)
-                </span>
+              {!!sources.length && (
+                <div className="sources">
+                  {sources.map((d) => (
+                    <button
+                      key={d.id}
+                      disabled={busy}
+                      onClick={() => open("Library")}
+                    >
+                      <FileText />
+                      <span>{d.name}</span>
+                      {d.status !== "DONE" && states[d.status]}
+                    </button>
+                  ))}
+                </div>
               )}
+              <textarea
+                ref={editor}
+                rows={2}
+                aria-label="Question"
+                placeholder={
+                  drag
+                    ? "Drop a file here"
+                    : "Ask a question about your files..."
+                }
+                value={sending ? "" : draft}
+                disabled={busy}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+              />
+              <div className="tools">
+                <input
+                  hidden
+                  ref={input}
+                  type="file"
+                  onChange={(e) => {
+                    upload(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  className="attach"
+                  disabled={busy}
+                  onClick={() => input.current?.click()}
+                >
+                  <Paperclip />
+                  Attach file
+                </button>
+                <button
+                  className="scope"
+                  disabled={busy}
+                  onClick={() => open("Library")}
+                >
+                  <BookOpen />
+                  {active ? "Sources" : "All files"}
+                  <ChevronDown />
+                </button>
+                <button
+                  className="send"
+                  disabled={!draft.trim() || busy || waiting}
+                  aria-label="Send question"
+                  onClick={send}
+                >
+                  {busy || waiting ? (
+                    <LoaderCircle className="spin" />
+                  ) : (
+                    <ArrowUp />
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-
-        {/* Minimal Navigation Bar */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 border-t border-zinc-200 dark:border-zinc-800 overflow-x-auto text-xs py-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("routes")}
-            className={`px-3 py-1.5 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              activeTab === "routes"
-                ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            Available API Routes ({AVAILABLE_API_ROUTES.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("chat")}
-            className={`px-3 py-1.5 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              activeTab === "chat"
-                ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            Chat &amp; RAG Query
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("documents")}
-            className={`px-3 py-1.5 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              activeTab === "documents"
-                ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            Document Ingestion &amp; Status
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("sessions")}
-            className={`px-3 py-1.5 rounded font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              activeTab === "sessions"
-                ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            Chat Sessions
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("console")}
-            className={`px-3 py-1.5 rounded font-medium cursor-pointer whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-              activeTab === "console"
-                ? "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-zinc-900"
-                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            <span>Live Response Log</span>
-            {apiLogs.length > 0 && (
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-300 dark:bg-zinc-700 text-zinc-800 dark:text-zinc-200 font-bold">
-                {apiLogs.length}
-              </span>
+            <div aria-live="polite" className="feedback">
+              {(!sending && operation) ||
+                (waiting
+                  ? "Indexing your file. You can draft a question while you wait."
+                  : sources.some((d) => d.status === "FAILED")
+                    ? "A file failed to index. Try uploading it again."
+                    : "")}
+            </div>
+            {!conversation && !busy && !waiting && (
+              <div className="prompts">
+                {prompts.map((p) => (
+                  <button
+                    key={p.label}
+                    onClick={() => {
+                      setDraft(p.text);
+                      editor.current?.focus();
+                    }}
+                  >
+                    <p.icon />
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             )}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Container */}
-      <main key={serverUrl} className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
-        {serverStatus === "offline" && (
-          <div className="mb-5 p-3 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <span className="font-bold">Server Not Reachable at {serverUrl}:</span>{" "}
-              Make sure your RAG server is running (<code className="font-mono bg-amber-100 dark:bg-amber-900/60 px-1 py-0.5 rounded">bun run dev</code> in the server folder).
-            </div>
-            <button
-              type="button"
-              onClick={checkHealth}
-              className="text-xs font-mono font-medium underline hover:text-amber-700 dark:hover:text-amber-300 self-start sm:self-auto cursor-pointer"
-            >
-              Retry Connection
-            </button>
           </div>
-        )}
-
-        {/* Tab Views */}
-        {activeTab === "routes" && (
-          <ApiRoutesSection
-            serverUrl={serverUrl}
-            onSelectRoute={handleSelectRouteFromReference}
-          />
-        )}
-
-        {activeTab === "chat" && (
-          <ChatSection
-            serverUrl={serverUrl}
-            onLog={handleLog}
-            selectedChatId={selectedChatIdForQuery}
-            onSelectChatId={setSelectedChatIdForQuery}
-          />
-        )}
-
-        {activeTab === "documents" && (
-          <DocumentsSection
-            serverUrl={serverUrl}
-            onLog={handleLog}
-            onSelectChatForQuery={handleOpenInChatTab}
-          />
-        )}
-
-        {activeTab === "sessions" && (
-          <ChatsManagerSection
-            serverUrl={serverUrl}
-            onLog={handleLog}
-            onOpenInChat={handleOpenInChatTab}
-          />
-        )}
-
-        {activeTab === "console" && (
-          <ApiConsoleSection
-            logs={apiLogs}
-            onClearLogs={() => setApiLogs([])}
-          />
-        )}
+        </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 py-3 text-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div>
-            RAG Server Minimal Dashboard &bull; Direct API integration with complete response inspection
-          </div>
-          <div className="font-mono text-[11px] text-zinc-400">
-            Routes: {AVAILABLE_API_ROUTES.length} &bull; Server: {serverUrl}
-          </div>
-        </div>
-      </footer>
+      {panel && (
+        <Modal
+          title={panel}
+          close={() => setPanel(null)}
+          wide={panel === "Request log"}
+        >
+          {panel === "Settings" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const value = String(new FormData(e.currentTarget).get("host"))
+                  .trim()
+                  .replace(/\/+$/, "");
+                if (!/^https?:\/\//i.test(value)) {
+                  setError("Use an HTTP or HTTPS address.");
+                  return;
+                }
+                if (host === value) void refresh();
+                changeHost(value);
+                open(null);
+              }}
+            >
+              <label>
+                Server address
+                <input
+                  className="field"
+                  name="host"
+                  type="url"
+                  defaultValue={host}
+                  required
+                />
+              </label>
+              <p className="quiet">
+                Use a trusted server. Switching servers resets this workspace
+                until you reload the page.
+              </p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => open("Request log")}
+                >
+                  <CodeXml />
+                  Request log
+                </button>
+                <button className="solid">Connect</button>
+              </div>
+            </form>
+          )}
+          {panel === "Request log" && (
+            <ApiConsoleSection logs={logs} onClearLogs={() => setLogs([])} />
+          )}
+          {panel === "Name a chat" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = String(
+                  new FormData(e.currentTarget).get("name"),
+                ).trim();
+                if (name)
+                  void run("Creating chat", async () =>
+                    switchChat(await createChat(name)),
+                  );
+              }}
+            >
+              <input
+                name="name"
+                className="field"
+                aria-label="Chat name"
+                placeholder="Chat name"
+                required
+              />
+              <button disabled={busy} className="solid">
+                Create chat
+              </button>
+            </form>
+          )}
+          {(panel === "Search chats" || panel === "Library") && (
+            <input
+              autoFocus
+              className="field"
+              placeholder={
+                panel === "Library" ? "Search files" : "Search chats"
+              }
+              aria-label={panel === "Library" ? "Search files" : "Search chats"}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          )}
+          {panel === "Search chats" &&
+            (chatList(filter).length ? (
+              chatList(filter)
+            ) : (
+              <p className="quiet">No matching chats.</p>
+            ))}
+          {panel === "Library" && (
+            <>
+              <button
+                disabled={busy}
+                className="dropzone"
+                onClick={() => input.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  upload(e.dataTransfer.files[0]);
+                }}
+              >
+                <Upload />
+                Upload a file
+                <small>
+                  PDF, Office, text, audio or video &middot; 50 MiB max
+                </small>
+              </button>
+              <div className="row">
+                <span className="quiet">
+                  {active
+                    ? "Add files to this chat"
+                    : "Choose a file to start a chat"}
+                </span>
+                <button
+                  className="icon"
+                  onClick={refresh}
+                  title="Refresh files"
+                  aria-label="Refresh files"
+                >
+                  <RefreshCw />
+                </button>
+              </div>
+              {docs
+                .filter((d) =>
+                  d.name.toLowerCase().includes(filter.toLowerCase()),
+                )
+                .map((d) => (
+                  <div className="fileRow" key={d.id}>
+                    {d.filetype.startsWith("video") ? (
+                      <Film />
+                    ) : d.filetype.startsWith("audio") ? (
+                      <AudioLines />
+                    ) : (
+                      <FileText />
+                    )}
+                    <button
+                      className="filename"
+                      disabled={busy}
+                      onClick={() =>
+                        run("Opening file", async () => {
+                          const { document } = await call<{
+                            document: DocumentItem;
+                          }>("documents/" + encodeURIComponent(d.id));
+                          setDetails(document);
+                          setPanel("File details");
+                        })
+                      }
+                    >
+                      <span>{d.name}</span>
+                      <small>
+                        {states[d.status]} &middot; {d._count?.chunks || 0}{" "}
+                        chunks
+                      </small>
+                    </button>
+                    {links.includes(d.id) ? (
+                      <small>Added</small>
+                    ) : (
+                      d.status === "DONE" && (
+                        <button
+                          className="outline"
+                          disabled={busy}
+                          onClick={() => attach(d)}
+                        >
+                          {active ? "Add" : "Chat"}
+                        </button>
+                      )
+                    )}
+                  </div>
+                ))}
+              {!docs.some((d) =>
+                d.name.toLowerCase().includes(filter.toLowerCase()),
+              ) && (
+                <p className="quiet">
+                  {filter
+                    ? "No matching files."
+                    : "No files yet. Upload one to begin."}
+                </p>
+              )}
+            </>
+          )}
+          {panel === "File details" && details && (
+            <>
+              <button className="outline" onClick={() => setPanel("Library")}>
+                <ArrowLeft />
+                Library
+              </button>
+              <h3>{details.name}</h3>
+              <p>
+                {states[details.status]} &middot; {details.chunks?.length}{" "}
+                chunks
+              </p>
+              <details>
+                <summary>File metadata</summary>
+                <pre>{JSON.stringify(details, null, 2)}</pre>
+              </details>
+            </>
+          )}
+          {busy && <p role="status">{operation}&hellip;</p>}
+          {issue}
+        </Modal>
+      )}
     </div>
   );
 }
