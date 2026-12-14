@@ -1,32 +1,10 @@
-import { spawn } from "child_process";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
 
-export const extractFrames = (filePath: string, outputPattern: string) => {
-  return new Promise<void>((resolve, reject) => {
-    const ffmpeg = spawn("ffmpeg", [
-      "-i",
-      filePath,
-      "-vf",
-      "fps=1/50,scale=1280:-1",
-      "-q:v",
-      "5",
-      outputPattern,
-    ]);
-
-    ffmpeg.stderr.on("data", (data) => {
-      console.log(data.toString());
-    });
-
-    ffmpeg.stderr.on("error", (error) => {
-      console.error("Failed to start FFmpeg:", error);
-      reject(error);
-    });
-
-    ffmpeg.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`FFmpeg exited with code ${code}`));
-      }
-    });
-  });
-};
+export async function extractFrames(input: string, output: string) {
+  await promisify(execFile)(process.env.FFMPEG_PATH || "ffmpeg", [
+    "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file,pipe",
+    "-i", input, "-vf", "fps=1/50:round=up,scale=768:-1", "-frames:v", "24",
+    "-q:v", "5", output,
+  ], { timeout: 300_000, windowsHide: true });
+}

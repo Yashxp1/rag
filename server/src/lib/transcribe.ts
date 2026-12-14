@@ -1,33 +1,20 @@
-import { spawn } from "child_process";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
 
-export const transcribe = (filePath: string) => {
-  return new Promise((resolve, reject) => {
-    const whisper = spawn(
-      process.env.WHISPER_PATH as string,
-      ["-m", process.env.WHISPER_MODEL_PATH as string, "-f", filePath, "-nt"],
-      {
-        env: {
-          ...process.env,
-          PATH: `C:\\msys64\\ucrt64\\bin;${process.env.PATH || ""}`,
-        },
-      },
-    );
-
-    let output = "";
-
-    whisper.stdout.on("data", (data) => {
-      output += data.toString();
-    });
-
-    whisper.stderr.on("data", (data) => {
-      console.error(data.toString());
-    });
-
-    whisper.on("close", (code) => {
-      if (code === 0) {
-        console.log("Transcribed Output:\n", output);
-        resolve(output);
-      } else reject(new Error(`Whisper failed with exit code ${code}`));
-    });
+export async function transcribe(filePath: string) {
+  const { WHISPER_PATH, WHISPER_MODEL_PATH } = process.env;
+  if (!WHISPER_PATH || !WHISPER_MODEL_PATH) {
+    throw new Error("Set WHISPER_PATH and WHISPER_MODEL_PATH for audio transcription");
+  }
+  const { stdout } = await promisify(execFile)(WHISPER_PATH, [
+    "-m", WHISPER_MODEL_PATH, "-f", filePath, "-nt", "-np",
+  ], {
+    timeout: 1_800_000,
+    windowsHide: true,
+    maxBuffer: 8 * 1024 * 1024,
+    env: process.platform === "win32"
+      ? { ...process.env, PATH: `${process.env.PATH};C:\\msys64\\ucrt64\\bin` }
+      : process.env,
   });
-};
+  return stdout.trim();
+}
