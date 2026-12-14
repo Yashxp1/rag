@@ -14,7 +14,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         timestamp: "2026-09-27T17:50:00.000Z",
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -22,9 +22,10 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     path: "/api/upload",
     category: "Documents & Storage",
     contentType: "multipart/form-data",
-    requestBody: "FormData: { document: File (pdf, docx, pptx, xlsx, txt, md, wav, mp4, etc.), chatId?: string }",
+    queryParams: "Optional chatId can also be sent in the query string.",
+    requestBody: "document    File (max 50 MiB)\nchatId      String, optional",
     description:
-      "Upload a document, audio, or video file to local storage, record in database with QUEUED status, and enqueue to BullMQ for asynchronous chunking/embedding or video frame analysis.",
+      "Upload a file and start indexing. Omit chatId to create a chat for this file.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -33,7 +34,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         chatId: "cm0987654321fedcba",
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -42,9 +43,8 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     category: "Documents & Storage",
     urlParams: ":chatId - The unique CUID of the target chat session",
     contentType: "multipart/form-data",
-    requestBody: "FormData: { document: File (pdf, docx, pptx, xlsx, txt, md, wav, mp4, etc.) }",
-    description:
-      "Upload a document or media file directly to a specific existing chat session, link it in chatDocument, and enqueue to BullMQ for asynchronous chunking/embedding.",
+    requestBody: "document    File (max 50 MiB)",
+    description: "Upload a file to an existing chat and start indexing.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -53,14 +53,15 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         chatId: "cm0987654321fedcba",
       },
       null,
-      2
+      2,
     ),
   },
   {
     method: "GET",
     path: "/api/documents",
     category: "Documents & Storage",
-    description: "Retrieve all uploaded documents with their current processing status (QUEUED, PROCESSING, DONE, FAILED) and chunk count.",
+    description:
+      "Retrieve all uploaded documents with their current processing status (QUEUED, PROCESSING, DONE, FAILED) and chunk count.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -78,7 +79,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         ],
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -86,7 +87,8 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     path: "/api/documents/:documentId",
     category: "Documents & Storage",
     urlParams: ":documentId - The unique CUID of the document",
-    description: "Retrieve details of a specific document including chunk indices and page metadata.",
+    description:
+      "Retrieve details of a specific document including chunk indices and page metadata.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -97,21 +99,32 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
           storagePath: "...",
           status: "DONE",
           chunks: [
-            { id: "chunk_1", chunkIndex: 0, page: 1, createdAt: "2026-09-27T17:40:05.000Z" },
-            { id: "chunk_2", chunkIndex: 1, page: 1, createdAt: "2026-09-27T17:40:06.000Z" },
+            {
+              id: "chunk_1",
+              chunkIndex: 0,
+              page: 1,
+              createdAt: "2026-09-27T17:40:05.000Z",
+            },
+            {
+              id: "chunk_2",
+              chunkIndex: 1,
+              page: 1,
+              createdAt: "2026-09-27T17:40:06.000Z",
+            },
           ],
           chatDocuments: [],
         },
       },
       null,
-      2
+      2,
     ),
   },
   {
     method: "GET",
     path: "/api/chats",
     category: "Chat & Inference",
-    description: "Fetch all conversational chat sessions ordered by newest first.",
+    description:
+      "Fetch all conversational chat sessions ordered by newest first.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -125,7 +138,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         ],
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -134,7 +147,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     category: "Chat & Inference",
     contentType: "application/json",
     requestBody: JSON.stringify({ title: "Custom Session Title" }, null, 2),
-    description: "Create a new conversation session without sending an initial message.",
+    description: "Create an empty chat. The title is optional.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -146,7 +159,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         },
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -154,7 +167,8 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     path: "/api/chats/:chatId",
     category: "Chat & Inference",
     urlParams: ":chatId - The unique CUID of the chat session",
-    description: "Retrieve a chat session with its full message history in chronological order.",
+    description:
+      "Retrieve a chat session with its full message history in chronological order.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -174,7 +188,8 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
             {
               id: "msg_2",
               role: "ASSISTANT",
-              content: "Based on the uploaded document, total revenue reached $4.2M...",
+              content:
+                "Based on the uploaded document, total revenue reached $4.2M...",
               chatId: "cm0987654321fedcba",
               createdAt: "2026-09-27T17:31:04.000Z",
             },
@@ -182,7 +197,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         },
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -192,7 +207,8 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     urlParams: ":chatId - The unique CUID of the chat session",
     contentType: "application/json",
     requestBody: JSON.stringify({ documentId: "cm1234567890abcdef" }, null, 2),
-    description: "Explicitly link an existing document to a chat session so Pinecone vector queries are filtered to this document.",
+    description:
+      "Add a document to the sources for this chat. Repeating a link is safe.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -203,7 +219,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         },
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -214,13 +230,12 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     requestBody: JSON.stringify(
       {
         message: "Summarize the key findings from the uploaded document",
-        chatId: "optional-chat-id",
       },
       null,
-      2
+      2,
     ),
     description:
-      "Send a query. Auto-creates a new chat session if chatId is not provided. Embeds query with Gemini embedding-2, searches Pinecone vector DB, and generates response with Ollama Gemma 3.",
+      "Send a question. Omit the optional chatId to start a chat with all ready files. Returns 409 if no context is available.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -232,7 +247,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         },
       },
       null,
-      2
+      2,
     ),
   },
   {
@@ -246,10 +261,10 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         message: "Explain point 2 in more detail",
       },
       null,
-      2
+      2,
     ),
     description:
-      "Send a follow-up query to an existing chat. Includes the last 10 messages as conversation history, embeds the query, searches Pinecone vector DB for linked documents, and generates response with Ollama Gemma 3.",
+      "Ask about linked files with the last ten messages as history.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -257,7 +272,7 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
         chatId: "cm0987654321fedcba",
       },
       null,
-      2
+      2,
     ),
   },
 ];
