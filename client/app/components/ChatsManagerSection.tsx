@@ -17,7 +17,7 @@ export function ChatsManagerSection({
   onOpenInChat,
 }: ChatsManagerSectionProps) {
   const [chats, setChats] = useState<ChatItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   // New Chat Creation
   const [newTitle, setNewTitle] = useState("");
@@ -31,7 +31,6 @@ export function ChatsManagerSection({
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const loadChats = useCallback(async () => {
-    setLoading(true);
     const res = await executeApiCall(serverUrl, "/api/chats", { method: "GET" }, onLog);
     if (res.ok && res.data && typeof res.data === "object" && "chats" in (res.data as Record<string, unknown>)) {
       setChats((res.data as { chats: ChatItem[] }).chats || []);
@@ -40,7 +39,8 @@ export function ChatsManagerSection({
   }, [serverUrl, onLog]);
 
   useEffect(() => {
-    loadChats();
+    const timer = setTimeout(loadChats, 0);
+    return () => clearTimeout(timer);
   }, [loadChats]);
 
   const handleCreateChat = async (e: React.FormEvent) => {
@@ -70,16 +70,19 @@ export function ChatsManagerSection({
     }
   };
 
+  const detailRequest = React.useRef(0);
   const handleSelectChat = async (chatId: string) => {
     if (selectedChatId === chatId && chatDetail) {
       return;
     }
 
+    const request = ++detailRequest.current;
     setSelectedChatId(chatId);
     setLoadingDetail(true);
     setChatDetail(null);
 
     const res = await executeApiCall(serverUrl, `/api/chats/${chatId}`, { method: "GET" }, onLog);
+    if (request !== detailRequest.current) return;
     if (res.ok && res.data && typeof res.data === "object" && "chat" in (res.data as Record<string, unknown>)) {
       setChatDetail((res.data as { chat: ChatItem }).chat);
     }
@@ -104,7 +107,7 @@ export function ChatsManagerSection({
 
         <button
           type="button"
-          onClick={loadChats}
+          onClick={() => { setLoading(true); void loadChats(); }}
           disabled={loading}
           className="text-xs px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono cursor-pointer self-start sm:self-auto"
         >

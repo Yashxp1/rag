@@ -8,8 +8,8 @@ import { ChatItem, ApiCallLog } from "../types";
 interface ChatSectionProps {
   serverUrl: string;
   onLog: (log: ApiCallLog) => void;
-  selectedChatId?: string;
-  onSelectChatId?: (chatId: string) => void;
+  selectedChatId: string;
+  onSelectChatId: (chatId: string) => void;
 }
 
 export function ChatSection({
@@ -19,10 +19,10 @@ export function ChatSection({
   onSelectChatId,
 }: ChatSectionProps) {
   const [chats, setChats] = useState<ChatItem[]>([]);
-  const [activeChatId, setActiveChatId] = useState<string>(selectedChatId || "");
+  const activeChatId = selectedChatId;
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [fetchingChats, setFetchingChats] = useState(false);
+  const [fetchingChats, setFetchingChats] = useState(true);
   const [fetchingChatDetail, setFetchingChatDetail] = useState(false);
   const [currentChatDetail, setCurrentChatDetail] = useState<ChatItem | null>(null);
 
@@ -37,16 +37,21 @@ export function ChatSection({
   const [chatUploadMsg, setChatUploadMsg] = useState<{ text: string; success: boolean } | null>(null);
   const [showAttachPanel, setShowAttachPanel] = useState(false);
 
-  // Sync external selectedChatId
-  useEffect(() => {
-    if (selectedChatId !== undefined && selectedChatId !== activeChatId) {
-      setActiveChatId(selectedChatId);
-    }
-  }, [selectedChatId, activeChatId]);
+  const detailRequest = React.useRef(0);
+  const selectChat = (id: string) => {
+    if (loading || uploadingToChat || id === activeChatId) return;
+    detailRequest.current++;
+    setLatestResponse(null);
+    setChatUploadMsg(null);
+    setChatUploadFile(null);
+    setShowAttachPanel(false);
+    setCurrentChatDetail(null);
+    setFetchingChatDetail(Boolean(id));
+    onSelectChatId(id);
+  };
 
   // Load chat sessions
   const loadChats = useCallback(async () => {
-    setFetchingChats(true);
     const res = await executeApiCall(serverUrl, "/api/chats", { method: "GET" }, onLog);
     if (res.ok && res.data && typeof res.data === "object" && "chats" in (res.data as Record<string, unknown>)) {
       setChats((res.data as { chats: ChatItem[] }).chats || []);
@@ -56,12 +61,9 @@ export function ChatSection({
 
   // Load specific chat messages
   const loadChatDetail = useCallback(async (chatId: string) => {
-    if (!chatId) {
-      setCurrentChatDetail(null);
-      return;
-    }
-    setFetchingChatDetail(true);
+    const request = ++detailRequest.current;
     const res = await executeApiCall(serverUrl, `/api/chats/${chatId}`, { method: "GET" }, onLog);
+    if (request !== detailRequest.current) return;
     if (res.ok && res.data && typeof res.data === "object" && "chat" in (res.data as Record<string, unknown>)) {
       setCurrentChatDetail((res.data as { chat: ChatItem }).chat);
     }
@@ -69,15 +71,16 @@ export function ChatSection({
   }, [serverUrl, onLog]);
 
   useEffect(() => {
-    loadChats();
+    const timer = setTimeout(loadChats, 0);
+    return () => clearTimeout(timer);
   }, [loadChats]);
 
   useEffect(() => {
-    if (activeChatId) {
-      loadChatDetail(activeChatId);
-    } else {
-      setCurrentChatDetail(null);
-    }
+    if (!activeChatId) return;
+    const timer = setTimeout(() => loadChatDetail(activeChatId), 0);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [activeChatId, loadChatDetail]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -87,18 +90,8 @@ export function ChatSection({
     setLoading(true);
     setLatestResponse(null);
 
-    let endpoint = "/api/chat";
-    let payload: Record<string, string> = { message };
-
-    if (activeChatId) {
-      // Use existing chat endpoint
-      endpoint = `/api/chat/${activeChatId}`;
-      payload = { message };
-    } else {
-      // Auto-creates new chat or creates chat
-      endpoint = "/api/chat";
-      payload = { message };
-    }
+    const endpoint = activeChatId ? `/api/chat/${encodeURIComponent(activeChatId)}` : "/api/chat";
+    const payload = { message };
 
     const res = await executeApiCall(
       serverUrl,
@@ -117,17 +110,15 @@ export function ChatSection({
     // If new chat ID returned, switch to it
     if (res.ok && res.data && typeof res.data === "object") {
       const respObj = res.data as { chatId?: string };
-      if (respObj.chatId) {
-        setActiveChatId(respObj.chatId);
-        if (onSelectChatId) onSelectChatId(respObj.chatId);
-        await loadChats();
-        await loadChatDetail(respObj.chatId);
-      } else if (activeChatId) {
+      setMessage("");
+      if (activeChatId) {
         await loadChatDetail(activeChatId);
+      } else if (respObj.chatId) {
+        onSelectChatId(respObj.chatId);
+        await loadChats();
       }
     }
 
-    setMessage("");
     setLoading(false);
   };
 
@@ -189,6 +180,7 @@ export function ChatSection({
         <button
           type="button"
           onClick={() => {
+            setFetchingChats(true);
             loadChats();
             if (activeChatId) loadChatDetail(activeChatId);
           }}
@@ -212,9 +204,9 @@ export function ChatSection({
           <div className="space-y-1">
             <button
               type="button"
+              disabled={loading || uploadingToChat}
               onClick={() => {
-                setActiveChatId("");
-                if (onSelectChatId) onSelectChatId("");
+                selectChat("");
               }}
               className={`w-full text-left text-xs p-2 rounded border cursor-pointer transition-colors ${
                 !activeChatId
@@ -227,7 +219,7 @@ export function ChatSection({
                 <span className="font-mono text-[10px] uppercase text-zinc-400">POST /api/chat</span>
               </div>
               <p className="text-[10px] text-zinc-500 mt-0.5">
-                Automatically creates session from the query title
+                Includes all currently indexed documents
               </p>
             </button>
 
@@ -235,10 +227,10 @@ export function ChatSection({
               {chats.map((c) => (
                 <button
                   key={c.id}
+                  disabled={loading || uploadingToChat}
                   type="button"
                   onClick={() => {
-                    setActiveChatId(c.id);
-                    if (onSelectChatId) onSelectChatId(c.id);
+                    selectChat(c.id);
                   }}
                   className={`w-full text-left text-xs p-2 rounded border cursor-pointer transition-colors ${
                     activeChatId === c.id
@@ -371,7 +363,7 @@ export function ChatSection({
             <label className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100">
               Prompt / Query Text:
             </label>
-            <textarea
+            <textarea disabled={loading}
               rows={3}
               placeholder="Type your question for the RAG server (e.g. 'Summarize the document', 'What were the financial numbers?')..."
               value={message}
@@ -381,7 +373,7 @@ export function ChatSection({
 
             <div className="flex items-center justify-between pt-1">
               <div className="text-[11px] text-zinc-500">
-                {activeChatId ? "Will query linked docs & use recent context" : "Will create a fresh session"}
+                {activeChatId ? "Will query linked docs & use recent context" : "Searches all ready documents in a new session"}
               </div>
 
               <button
