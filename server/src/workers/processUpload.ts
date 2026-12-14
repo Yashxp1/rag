@@ -11,7 +11,11 @@ export interface Upload {
 }
 
 type Status = "PROCESSING" | "FAILED" | "DONE";
-export type Extract = (buffer: Buffer, temp: string, type: string) => Promise<string>;
+export type Extract = (
+  buffer: Buffer,
+  temp: string,
+  type: string,
+) => Promise<string>;
 
 interface Services {
   updateStatus: (id: string, status: Status) => Promise<unknown>;
@@ -21,8 +25,18 @@ interface Services {
   storeEmbeddings: (batch: IEmbedding[]) => Promise<void>;
 }
 
-export async function processUpload(data: Upload, extract: Extract, services: Services) {
-  const { updateStatus, readUpload, textSplitting, createEmbeddings, storeEmbeddings } = services;
+export async function processUpload(
+  data: Upload,
+  extract: Extract,
+  services: Services,
+) {
+  const {
+    updateStatus,
+    readUpload,
+    textSplitting,
+    createEmbeddings,
+    storeEmbeddings,
+  } = services;
   const { documentId, storagePath, fileName, filetype } = data;
   let temp: string | undefined;
   try {
@@ -36,11 +50,13 @@ export async function processUpload(data: Upload, extract: Extract, services: Se
     if (!chunks.length) throw new Error("No chunks saved");
     let batch: IEmbedding[] = [];
     for (let i = 0; i < chunks.length; i += 5) {
-      const records = await Promise.all(chunks.slice(i, i + 5).map(async (chunk, offset) => ({
-        id: `${documentId}_${i + offset}`,
-        values: await createEmbeddings(chunk),
-        metadata: { text: chunk, source: fileName, documentId },
-      })));
+      const records = await Promise.all(
+        chunks.slice(i, i + 5).map(async (chunk, offset) => ({
+          id: `${documentId}_${i + offset}`,
+          values: await createEmbeddings(chunk),
+          metadata: { text: chunk, source: fileName, documentId },
+        })),
+      );
       batch.push(...records);
       if (batch.length >= 100 || i + records.length === chunks.length) {
         await storeEmbeddings(batch);
@@ -52,6 +68,7 @@ export async function processUpload(data: Upload, extract: Extract, services: Se
     await updateStatus(documentId, "FAILED").catch(console.error);
     throw error;
   } finally {
-    if (temp) await rm(temp, { recursive: true, force: true }).catch(console.error);
+    if (temp)
+      await rm(temp, { recursive: true, force: true }).catch(console.error);
   }
 }
