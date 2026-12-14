@@ -28,9 +28,11 @@ export const textSplitting = async (text: string, documentId: string) => {
       documentId: documentId,
     }));
 
-    await prisma.chunk.createMany({
-      data: chunkData,
-    });
+    // A stalled job can be delivered again. Replace its previous chunks atomically.
+    await prisma.$transaction([
+      prisma.chunk.deleteMany({ where: { documentId } }),
+      prisma.chunk.createMany({ data: chunkData }),
+    ]);
 
     return chunks;
   } catch (error) {

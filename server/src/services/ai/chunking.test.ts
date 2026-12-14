@@ -11,9 +11,13 @@ type CreateManyArgs = {
 
 const mockCreateMany = mock(async (_args: CreateManyArgs) => ({ count: 0 }));
 
+const mockDeleteMany = mock(async () => ({ count: 0 }));
+
 mock.module("../../config/prisma", () => ({
   prisma: {
+    $transaction: (operations: Promise<unknown>[]) => Promise.all(operations),
     chunk: {
+      deleteMany: mockDeleteMany,
       createMany: mockCreateMany,
     },
   },
@@ -24,6 +28,7 @@ const { textSplitting } = await import("./chunking");
 describe("textSplitting", () => {
   beforeEach(() => {
     mockCreateMany.mockClear();
+    mockDeleteMany.mockClear();
   });
 
   test("returns empty array and skips DB write for empty or whitespace text", async () => {
@@ -38,6 +43,7 @@ describe("textSplitting", () => {
     const chunks = await textSplitting(longText, "doc-123");
 
     expect(chunks.length).toBeGreaterThan(1);
+    expect(mockDeleteMany).toHaveBeenCalledWith({ where: { documentId: "doc-123" } });
     expect(mockCreateMany).toHaveBeenCalledTimes(1);
 
     const callArg = mockCreateMany.mock.calls[0]?.[0] as CreateManyArgs;
