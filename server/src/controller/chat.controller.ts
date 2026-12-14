@@ -52,6 +52,7 @@ export const getChatMessages = async (req: Request, res: Response) => {
     const chat = await prisma.chat.findUnique({
       where: { id: chatId },
       include: {
+        chatDocuments: true,
         messages: {
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         },
