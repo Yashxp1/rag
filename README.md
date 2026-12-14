@@ -1,241 +1,187 @@
-# Architecture
+# Multimodal RAG
 
-<img width="4911" height="2340" alt="MultiModal RAG - v1" src="https://github.com/user-attachments/assets/3d707d16-ebcf-4851-9b2b-097aaa950738" />
+Ask questions about documents, recordings, and videos from a Next.js dashboard. Upload a file to start a conversation, link several files to one chat, or search the whole indexed library.
 
+**Where your data goes**
 
-# Multimodal RAG Server
+The server keeps originals on disk and stores extracted chunks, chat history, and document links in PostgreSQL. Gemini receives extracted text and questions to generate embeddings. Pinecone stores vectors with chunk text and source metadata. Ollama generates answers and describes video frames. The default Ollama address is local.
 
-A high-performance **Multimodal Retrieval-Augmented Generation (RAG)** backend server built with **Bun**, **Express**, **TypeScript**, **Prisma (PostgreSQL)**, **BullMQ (Redis)**, **Pinecone**, **Google Gemini**, and **Ollama (Gemma 3)**. 
+The API has no authentication or per-user isolation. Use it within a trusted workspace and choose files you can send to the configured services.
 
-This server handles ingestion, parsing, vector embedding, and context-aware chatting across diverse file types including **Documents (PDF, DOCX, PPTX, XLSX, TXT, MD)**, **Audio (WAV)**, and **Video (MP4, AVI, etc.)**.
+## Run locally
 
----
+### 1. Prepare the services
 
-## Key Features
+| Component | What to prepare |
+| --- | --- |
+| Runtime | Bun for the server and Node.js with npm for the dashboard |
+| PostgreSQL | A running instance and an empty database such as `rag_db` |
+| Redis | A running instance for the BullMQ job queues |
+| Gemini | An API key with access to `gemini-embedding-2` |
+| Pinecone | An API key and a dense index with **1,024 dimensions** |
+| Ollama | Start Ollama and run `ollama pull gemma3:4b` |
 
-- **Multimodal Document Processing**: Extracts and chunks content from PDFs, Microsoft Office files (`.docx`, `.pptx`, `.xlsx`), Markdown, and plain text with OCR support via `officeparser`.
-- **Audio Transcription**: Asynchronous background audio transcription using local `whisper.cpp` execution.
-- **Video Vision & Audio Analysis**: Frame extraction (`ffmpeg`) combined with multimodal vision processing via **Ollama (Gemma 3:4B)** and audio transcription to produce holistic video vector context.
-- **Asynchronous Background Processing**: Reliable job queue architecture using **BullMQ** & **Redis** to prevent request timeouts and high memory usage during heavy media/document ingestion.
-- **Vector Search with Pinecone**: Generates 1024-dimensional embeddings via Google's `gemini-embedding-2` model and queries Pinecone with document-level metadata filtering.
-- **Context-Aware Chat Engine**: State-managed conversation threads persisted in PostgreSQL, feeding retrieved vector context and recent message history to Ollama `gemma3:4b` with extended context windows (16k tokens).
-- **Container & Storage Ready**: Docker support (`oven/bun`) and cloud object storage integration via Supabase Storage.
+You can try a text file first. For media, install FFmpeg and configure a whisper.cpp executable and model for transcription. Video descriptions require an Ollama model that supports images.
 
----
+### 2. Configure the server
 
-## Architecture & Ingestion Flow
+Create `server/.env`. Replace the example database credentials and API keys, and match the index name to your Pinecone project.
 
-```mermaid
-flowchart TD
-    Client[Client / Frontend] -->|POST /api/upload| UploadAPI[Upload Controller]
-    UploadAPI -->|Store Raw File| Supabase[Supabase Storage]
-    UploadAPI -->|Record Document & Link Chat| Postgres[(PostgreSQL / Prisma)]
-    
-    UploadAPI -->|Enqueue Document / Audio| DocQueue[BullMQ: uploads]
-    UploadAPI -->|Enqueue Video| VideoQueue[BullMQ: extract-frames]
-    
-    subgraph Background Workers
-        DocQueue --> DocWorker[Document Worker]
-        VideoQueue --> VideoWorker[Video Worker]
-        
-        DocWorker -->|Office/PDF| Parser[officeparser + OCR]
-        DocWorker -->|Audio WAV| Whisper[whisper.cpp]
-        
-        VideoWorker -->|FFmpeg| AudioExtract[Extract Audio WAV]
-        AudioExtract --> Whisper
-        VideoWorker -->|FFmpeg| FrameExtract[Extract Frames]
-        FrameExtract --> OllamaVision[Ollama Gemma3 Vision]
-        
-        Parser --> Chunking[LangChain Text Splitter]
-        Whisper --> Chunking
-        OllamaVision --> Chunking
-        
-        Chunking --> GeminiEmbed[Gemini gemini-embedding-2]
-        GeminiEmbed --> Pinecone[(Pinecone Vector DB)]
-        DocWorker -->|Update Status: DONE| Postgres
-        VideoWorker -->|Update Status: DONE| Postgres
-    end
+```dotenv
+DATABASE_URL=postgresql://user:password@127.0.0.1:5432/rag_db
+GEMINI_API_KEY=replace_me
+PINECONE_API_KEY=replace_me
+PINECONE_INDEX_NAME=rag-app
 
-    Client -->|POST /api/chat/:chatId| ChatAPI[Chat Controller]
-    ChatAPI -->|Fetch History & Linked Docs| Postgres
-    ChatAPI -->|Embed Query| GeminiEmbed
-    GeminiEmbed -->|Vector Query| Pinecone
-    Pinecone -->|Relevant Context| ChatAPI
-    ChatAPI -->|Prompt + Context + History| OllamaLLM[Ollama Gemma3 LLM]
-    OllamaLLM -->|Response| Client
-```
-
----
-
-## Technology Stack
-
-| Component | Technology / Library |
-| :--- | :--- |
-| **Runtime** | [Bun](https://bun.sh) (v1.2+) |
-| **Framework** | Express v5, TypeScript |
-| **Database & ORM** | PostgreSQL, Prisma ORM v7 |
-| **Queue / Cache** | BullMQ, Redis (ioredis) |
-| **Vector DB** | Pinecone (`@pinecone-database/pinecone`) |
-| **Object Storage** | Supabase Storage (`@supabase/supabase-js`) |
-| **Embedding Model** | Google Gemini `gemini-embedding-2` (1024 dimensions) |
-| **LLM & Vision** | Ollama `gemma3:4b` |
-| **Speech-to-Text** | Local `whisper.cpp` (`ggml-base.bin`) |
-| **Media Processing** | FFmpeg |
-| **Document Parsers** | `officeparser`, `@langchain/textsplitters` |
-
----
-
-## Repository Structure
-
-```
-.
-├── prisma/
-│   ├── schema.prisma       # Prisma DB Schema (Document, Chunk, Chat, Message, ChatDocument)
-│   └── migrations/         # PostgreSQL database migrations
-├── src/
-│   ├── config/             # Connection configurations (Prisma, Redis, Supabase)
-│   ├── controller/         # API business logic (upload, chat)
-│   ├── lib/                # Media & Vector utilities (Pinecone, FFmpeg, Whisper, Search)
-│   ├── middleware/         # Express middleware (Multer file upload handling)
-│   ├── queues/             # BullMQ queue definitions
-│   ├── routes/             # Express API routes (/api/upload, /api/chats, /api/chat)
-│   ├── services/
-│   │   ├── ai/             # AI integrations (Google Gemini embeddings, Ollama, Chunking)
-│   │   └── parsers/        # Document text extraction wrappers
-│   ├── workers/            # Asynchronous background workers (Document & Video workers)
-│   └── index.ts            # Application entry point & server start
-├── compose.yml             # Docker Compose configuration
-├── dockerfile              # Bun production Dockerfile
-├── package.json            # Scripts & dependencies
-└── tsconfig.json           # TypeScript configuration
-```
-
----
-
-## Environment Variables
-
-Create a `.env` file in the root directory and configure the following variables:
-
-```env
-# Server Configuration
 PORT=4001
-
-# Database & Redis
-DATABASE_URL="postgresql://user:password@localhost:5432/rag_db?schema=public"
-REDIS_HOST="127.0.0.1"
+REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
+UPLOAD_DIR=uploads
+OLLAMA_URI=http://127.0.0.1:11434
+OLLAMA_MODEL=gemma3:4b
 
-# Supabase Storage
-SUPABASE_URL="https://your-supabase-project.supabase.co"
-SUPABASE_KEY="your-supabase-service-role-or-anon-key"
-SUPABASE_BUCKET_NAME="your-bucket-name"
-
-# Google Gemini API
-GEMINI_API_KEY="your-google-gemini-api-key"
-
-# Pinecone Vector DB
-PINECONE_API_KEY="your-pinecone-api-key"
-PINECONE_INDEX_NAME="rag-app"
-
-# Ollama LLM
-OLLAMA_URI="http://127.0.0.1:11434"
-
-# External Binaries / Models
-WHISPER_PATH="C:/path/to/whisper.cpp/main.exe" # Path to whisper executable
+# For audio and video
+FFMPEG_PATH=ffmpeg
+WHISPER_PATH=/path/to/whisper-cli
+WHISPER_MODEL_PATH=/path/to/ggml-base.bin
 ```
 
----
+Keep credentials in the server environment. On Windows, use paths such as `C:/tools/whisper/whisper-cli.exe`.
 
-## Getting Started
+### 3. Start the API and workers
 
-### Prerequisites
+From the repository root, run the following in one terminal.
 
-Ensure you have the following installed on your machine:
-- [Bun](https://bun.sh) (v1.2+)
-- [PostgreSQL](https://www.postgresql.org/)
-- [Redis](https://redis.io/)
-- [FFmpeg](https://ffmpeg.org/) (added to system `PATH`)
-- [Ollama](https://ollama.com/) with `gemma3:4b` pulled (`ollama pull gemma3:4b`)
-- [Whisper.cpp](https://github.com/ggerganov/whisper.cpp) binary & GGML model file
-
-### 1. Installation
-
-```bash
-bun install
-```
-
-### 2. Database Migration
-
-Generate Prisma client and run database migrations:
-
-```bash
-bunx prisma db push
-# or
-bunx prisma migrate dev
-```
-
-### 3. Run Development Server
-
-```bash
+```sh
+cd server
+bun install --frozen-lockfile
+bunx prisma generate
+bunx prisma migrate deploy
 bun run dev
 ```
 
-The server will start at `http://localhost:4001`.
+The server starts both BullMQ workers in the same process. Open [the health endpoint](http://localhost:4001/api/health) to confirm the HTTP server is responding. This check does not test the database, queues, or models.
 
----
+### 4. Start the dashboard
 
-## API Endpoints
+In a second terminal, start from the repository root.
 
-### File Upload & Processing
-
-- **`POST /api/upload`**
-  - **Type**: `multipart/form-data`
-  - **Body**: `document` (File), `chatId` (Optional string)
-  - **Description**: Uploads file to Supabase storage, creates DB entry, links to chat, and triggers asynchronous background processing.
-  - **Returns**: `{ success: true, documentId, chatId }`
-
----
-
-### Chat Management & Messaging
-
-- **`POST /api/chats`**
-  - **Body**: `{ "title": "Optional Chat Title" }`
-  - **Description**: Creates a new chat session.
-
-- **`GET /api/chats`**
-  - **Description**: Fetches list of all chat sessions sorted by creation date.
-
-- **`GET /api/chats/:chatId`**
-  - **Description**: Retrieves a chat session with all messages in chronological order.
-
-- **`POST /api/chats/:chatId/documents`**
-  - **Body**: `{ "documentId": "target-document-id" }`
-  - **Description**: Explicitly links an existing document to a chat session for scoped RAG context queries.
-
-- **`POST /api/chat`**
-  - **Body**: `{ "message": "User query", "chatId": "optional-chat-id" }`
-  - **Description**: Sends a query. Auto-creates chat if `chatId` is missing, performs vector similarity query against Pinecone, retrieves context, and streams answer from Ollama `gemma3:4b`.
-
-- **`POST /api/chat/:chatId`**
-  - **Body**: `{ "message": "User query" }`
-  - **Description**: Sends a query within an existing chat session incorporating conversational history.
-
----
-
-## Docker Deployment
-
-Build and run using Docker:
-
-```bash
-# Build Docker image
-docker build -t rag-server .
-
-# Run container
-docker run -p 4001:4001 --env-file .env rag-server
+```sh
+cd client
+npm ci
+npm run dev
 ```
 
----
+Open [localhost:3000](http://localhost:3000). See the [dashboard guide](client/README.md) for host configuration, session management, and request logs.
 
-## License
+## Try a first query
 
-This project is open-source and available under the [MIT License](LICENSE).
+1. Create `notes.txt` containing the sentence ?The library closes at 6 pm on Fridays.?
+2. Open **Document Ingestion & Status**, select the file, leave the chat ID blank, and choose **Upload & Start Ingestion**.
+3. Wait for `DONE` and choose **Chat with this document**.
+4. Ask ?When does the library close on Friday?? The answer should mention 6 pm.
+
+An upload returns `202 Accepted` with a `documentId` and `chatId`. The dashboard checks pending documents every five seconds while the document tab is open.
+
+### Which files does a chat search?
+
+| How you start | Sources available to the chat |
+| --- | --- |
+| Upload without a chat ID | A new chat linked to that file |
+| Upload to an existing chat | The new file joins the chat's existing sources |
+| Create an empty chat in Chat Sessions | Attach or upload documents before asking a question |
+| Send a question without a chat ID | All documents marked `DONE` at that time. The new chat keeps those links for follow-ups |
+
+Existing chats search only linked documents marked `DONE`. The server retrieves up to five matching passages and supplies the latest ten messages in chronological order to Ollama. A question with no available indexed context returns HTTP `409`.
+
+## How indexing works
+
+```mermaid
+flowchart LR
+    UI[Next.js dashboard] --> API[Bun and Express]
+    API -->|originals| Disk[(Local uploads)]
+    API -->|jobs| Queue[BullMQ and Redis]
+    Queue --> Workers[Document and video workers]
+    Disk --> Workers
+    Workers -->|chunks and status| DB[(PostgreSQL)]
+    Workers -->|extracted text| Gemini[Gemini embeddings]
+    Gemini -->|chunk vectors| Index[(Pinecone)]
+    API <-->|chat history and document links| DB
+    API -->|question| Gemini
+    Gemini -->|query vector| API
+    API <-->|filtered search and passages| Index
+    API <-->|context and answer| Ollama[Ollama]
+```
+
+Each upload accepts one file up to **50 MiB**. Processing moves from `QUEUED` to `PROCESSING` and ends in `DONE` or `FAILED`.
+
+- **Documents** include TXT, Markdown, PDF, DOCX, PPTX, and XLSX. The parser reads plain text directly and uses officeparser with OCR enabled for supported binary documents.
+- **Audio** uses whisper.cpp. FFmpeg converts inputs that need normalization to mono 16 kHz WAV.
+- **Video** combines audio transcription with descriptions of up to 24 frames sampled at 50-second intervals. Either source can supply usable text. Long videos may have visual content beyond the sampled frames.
+
+The worker splits text into chunks of up to 1,000 characters with a target overlap of 200. It embeds up to five chunks concurrently and writes batches of up to 100 vectors to Pinecone.
+
+## HTTP API
+
+The default base URL is `http://localhost:4001/api`. Uploads use `multipart/form-data` with a `document` file field. Other POST requests use JSON.
+
+| Method | Path | Input or result |
+| --- | --- | --- |
+| GET | `/health` | Process status, uptime, and timestamp |
+| POST | `/upload` | File and optional `chatId`. Returns document and chat IDs |
+| POST | `/upload/chat/:chatId` | File for an existing chat |
+| GET | `/documents` | Documents, processing states, and chunk and chat counts |
+| GET | `/documents/:documentId` | Document details, chunk metadata, and chat links |
+| POST | `/chats` | Optional `title`. Creates an empty chat |
+| GET | `/chats` | Chats ordered newest first |
+| GET | `/chats/:chatId` | Chat and messages in chronological order |
+| POST | `/chats/:chatId/documents` | `documentId`. Repeating the same link is safe |
+| POST | `/chat` | `message` and optional `chatId` |
+| POST | `/chat/:chatId` | `message` for an existing conversation |
+
+### Example with curl
+
+Run from a directory containing `notes.txt`. Replace `DOCUMENT_ID` and `CHAT_ID` with the IDs from the upload response. Wait for `DONE` before sending the question.
+
+```sh
+curl -F "document=@notes.txt" http://localhost:4001/api/upload
+curl http://localhost:4001/api/documents/DOCUMENT_ID
+curl -H "Content-Type: application/json" -d '{"message":"When does the library close on Friday?"}' http://localhost:4001/api/chat/CHAT_ID
+```
+
+## Storage and Docker
+
+The first upload creates `server/uploads/`. A relative `UPLOAD_DIR` resolves from `server/`. Back up that directory alongside PostgreSQL and keep custom upload paths outside version control and the Docker build context.
+
+If you previously stored files remotely, indexed text remains searchable. To reprocess an older file, copy the original into the upload directory under its `Document.storagePath` filename or upload it again.
+
+To run just the API and workers in Docker, prepare the database migrations first. Prepare an environment file outside the repository with container-reachable service addresses and `UPLOAD_DIR=uploads`. Inside the container, `127.0.0.1` points to the container itself.
+
+```sh
+cd server
+docker build -f dockerfile -t rag-server .
+docker run --rm -p 127.0.0.1:4001:4001 --env-file /path/to/rag.env -v rag-uploads:/app/uploads rag-server
+```
+
+The image includes FFmpeg. Provide a Linux-compatible whisper.cpp executable and model inside the container for transcription. Database, Redis, Ollama, and the dashboard run separately.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Upload stays `QUEUED` | Check Redis host and port, then check the server terminal for worker connection errors. |
+| Document becomes `FAILED` | Inspect worker logs for extraction errors, missing media tools, Gemini access, or Pinecone dimension mismatches. |
+| HTTP `409` | Confirm the chat has a linked `DONE` document. If indexing just finished, retry after the vectors become searchable. |
+| HTTP `413` or `415` | Check the 50 MiB limit and the file format. |
+| Dashboard reports Offline | Check the API host and open `/api/health` directly. |
+
+## Development checks
+
+Run these commands from their respective directories.
+
+| Directory | Commands |
+| --- | --- |
+| `server/` | `bun run typecheck`, `bun test`, `bunx prisma validate` |
+| `client/` | `npm run lint`, `npm run build` |
+
+Server tests cover controllers, local file handling, parsing, chunking, and worker behavior. They use mocks for external services. Use the first-query walkthrough to check a live installation.
