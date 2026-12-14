@@ -1,6 +1,4 @@
-import { pc } from "./pinecone";
-
-const index = pc.index(process.env.PINECONE_INDEX_NAME || "rag-app");
+import { index } from "./pinecone";
 
 export const indexQuery = async (
   vectors: number[],

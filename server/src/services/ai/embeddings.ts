@@ -1,3 +1,4 @@
+import { embeddingDimensions } from "../../config/vectors";
 import { GoogleGenAI } from "@google/genai";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -7,7 +8,7 @@ export const createEmbeddings = async (text: string) => {
     model: "gemini-embedding-2",
     contents: { role: "user", parts: [{ text }] },
     config: {
-      outputDimensionality: 1024,
+      outputDimensionality: embeddingDimensions,
     },
   });
 

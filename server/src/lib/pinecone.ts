@@ -1,9 +1,8 @@
 import { Pinecone } from "@pinecone-database/pinecone";
 
-export const pc = new Pinecone({
-  apiKey: process.env.PINECONE_API_KEY as string,
-});
-const index = pc.index(process.env.PINECONE_INDEX_NAME || "rag-app");
+import { indexName } from "../config/vectors";
+
+export const index = new Pinecone().index(indexName);
 export interface IEmbedding {
   id: string;
   values: number[];
