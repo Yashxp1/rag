@@ -3,7 +3,6 @@ import { upload } from "../middleware/multer";
 import {
   getDocumentById,
   getDocuments,
-  uploadByChatId,
   uploadFile,
 } from "../controller/upload.controller";
 
@@ -15,5 +14,5 @@ uploadRoute.post("/upload", upload.single("document"), uploadFile);
 uploadRoute.post(
   "/upload/chat/:chatId",
   upload.single("document"),
-  uploadByChatId,
+  uploadFile,
 );
