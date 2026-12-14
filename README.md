@@ -18,7 +18,7 @@ The API has no authentication or per-user isolation. Use it within a trusted wor
 | PostgreSQL | A running instance and an empty database such as `rag_db` |
 | Redis | A running instance for the BullMQ job queues |
 | Gemini | An API key with access to `gemini-embedding-2` |
-| Pinecone | An API key and a dense index with **1,024 dimensions** |
+| Pinecone | An API key with permission to create and use an index |
 | Ollama | Start Ollama and run `ollama pull gemma3:4b` |
 
 You can try a text file first. For media, install FFmpeg and configure a whisper.cpp executable and model for transcription. Video descriptions require an Ollama model that supports images.
@@ -57,8 +57,11 @@ cd server
 bun install --frozen-lockfile
 bunx prisma generate
 bunx prisma migrate deploy
+bun run pinecone:setup
 bun run dev
 ```
+
+The setup command creates a serverless dense index in AWS `us-east-1` with 1,024 dimensions and cosine similarity. It uses `PINECONE_INDEX_NAME` and leaves existing indexes untouched. If that name belongs to a document-schema index, choose a new name before running setup.
 
 The server starts both BullMQ workers in the same process. Open [the health endpoint](http://localhost:4001/api/health) to confirm the HTTP server is responding. This check does not test the database, queues, or models.
 
@@ -76,12 +79,12 @@ Open [localhost:3000](http://localhost:3000). See the [dashboard guide](client/R
 
 ## Try a first query
 
-1. Create `notes.txt` containing the sentence ?The library closes at 6 pm on Fridays.?
-2. Open **Document Ingestion & Status**, select the file, leave the chat ID blank, and choose **Upload & Start Ingestion**.
-3. Wait for `DONE` and choose **Chat with this document**.
-4. Ask ?When does the library close on Friday?? The answer should mention 6 pm.
+1. Create `notes.txt` containing the sentence "The library closes at 6 pm on Fridays."
+2. Choose **New chat**, then **Attach file** and select the text file.
+3. Wait for indexing to finish. The attached file appears above the question box.
+4. Ask "When does the library close on Friday?" The answer should mention 6 pm.
 
-An upload returns `202 Accepted` with a `documentId` and `chatId`. The dashboard checks pending documents every five seconds while the document tab is open.
+An upload returns `202 Accepted` with a `documentId` and `chatId`. The dashboard checks pending documents every five seconds while the chat page is open.
 
 ### Which files does a chat search?
 
@@ -89,7 +92,7 @@ An upload returns `202 Accepted` with a `documentId` and `chatId`. The dashboard
 | --- | --- |
 | Upload without a chat ID | A new chat linked to that file |
 | Upload to an existing chat | The new file joins the chat's existing sources |
-| Create an empty chat in Chat Sessions | Attach or upload documents before asking a question |
+| Use the pencil beside Recent chats | Attach or upload documents before asking a question |
 | Send a question without a chat ID | All documents marked `DONE` at that time. The new chat keeps those links for follow-ups |
 
 Existing chats search only linked documents marked `DONE`. The server retrieves up to five matching passages and supplies the latest ten messages in chronological order to Ollama. A question with no available indexed context returns HTTP `409`.
@@ -123,7 +126,7 @@ The worker splits text into chunks of up to 1,000 characters with a target overl
 
 ## HTTP API
 
-The default base URL is `http://localhost:4001/api`. Uploads use `multipart/form-data` with a `document` file field. Other POST requests use JSON.
+Open the [searchable API reference](http://localhost:3000/api-reference) for examples of every request and response. The default base URL is `http://localhost:4001/api`. Uploads use `multipart/form-data` with a `document` file field. Other POST requests use JSON.
 
 | Method | Path | Input or result |
 | --- | --- | --- |
