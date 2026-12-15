@@ -19,7 +19,7 @@ The API has no authentication or per-user isolation. Use it within a trusted wor
 | Redis | A running instance for the BullMQ job queues |
 | Gemini | An API key with access to `gemini-embedding-2` |
 | Pinecone | An API key with permission to create and use an index |
-| Ollama | Start Ollama and run `ollama pull gemma3:4b` |
+| Ollama | Start Ollama and run `ollama pull qwen3.5:2b` for chat. For video descriptions, also pull the model configured in `OLLAMA_MODEL`. |
 
 You can try a text file first. For media, install FFmpeg and configure a whisper.cpp executable and model for transcription. Video descriptions require an Ollama model that supports images.
 
@@ -38,6 +38,7 @@ REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
 UPLOAD_DIR=uploads
 OLLAMA_URI=http://127.0.0.1:11434
+OLLAMA_CHAT_MODEL=qwen3.5:2b
 OLLAMA_MODEL=gemma3:4b
 
 # For audio and video
@@ -96,6 +97,10 @@ An upload returns `202 Accepted` with a `documentId` and `chatId`. The dashboard
 | Send a question without a chat ID | All documents marked `DONE` at that time. The new chat keeps those links for follow-ups |
 
 Existing chats search only linked documents marked `DONE`. The server retrieves up to five matching passages and supplies the latest ten messages in chronological order to Ollama. A question with no available indexed context returns HTTP `409`.
+
+Chat uses `OLLAMA_CHAT_MODEL` with thinking disabled and a 4,096-token context window shared by the passages, conversation and answer. Long conversations can exceed this window. Video frame descriptions use `OLLAMA_MODEL` separately.
+
+The server logs `[RAG] Query` with total and per-stage durations in milliseconds, including partial timings for failed requests. The `[RAG] Ollama` entry breaks down model loading, prompt processing and generation within the Ollama stage and includes token counts.
 
 ## How indexing works
 
