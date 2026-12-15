@@ -111,6 +111,16 @@ export const attachDocumentToChat = async (req: Request, res: Response) => {
 };
 
 export const sendMessage = async (req: Request, res: Response) => {
+  const started = performance.now();
+  const timings: Record<string, number> = {};
+  let stageStart = started;
+  let stage = "validation";
+  function startStage(next: string) {
+    const now = performance.now();
+    timings[stage] = Math.round(now - stageStart);
+    stageStart = now;
+    stage = next;
+  }
   try {
     const chatId = req.params?.chatId ?? req.body?.chatId;
     const message = req.body?.message;
@@ -119,6 +129,7 @@ export const sendMessage = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "Invalid message or chat ID" });
     }
 
+    startStage("history");
     const chat = chatId ? await prisma.chat.findUnique({
       where: { id: chatId },
       select: {
@@ -134,6 +145,7 @@ export const sendMessage = async (req: Request, res: Response) => {
     }
 
     // A new library query keeps the same set of sources on follow-up turns.
+    startStage("documents");
     const documents = await prisma.document.findMany({
       where: {
         status: "DONE",
@@ -153,7 +165,10 @@ export const sendMessage = async (req: Request, res: Response) => {
       role: m.role === "USER" ? "user" as const : "assistant" as const,
       content: m.content,
     }));
-    const result = await indexQuery(await createEmbeddings(message), ids);
+    startStage("embedding");
+    const embedding = await createEmbeddings(message);
+    startStage("pinecone");
+    const result = await indexQuery(embedding, ids);
     const passages = result.matches.flatMap(match => {
       const text = match.metadata?.text;
       return typeof text === "string" && text.trim() ? [text] : [];
@@ -161,9 +176,11 @@ export const sendMessage = async (req: Request, res: Response) => {
     if (!passages.length) {
       return res.status(409).json({ success: false, message: "No indexed text found. Retry after indexing finishes." });
     }
+    startStage("ollama");
     const answer = (await ollamaModel(message, history, passages.join("\n\n"))).trim();
     if (!answer) throw new Error("Empty model response");
 
+    startStage("save");
     const messages = [
       { role: "USER" as const, content: message },
       { role: "ASSISTANT" as const, content: answer },
@@ -180,11 +197,19 @@ export const sendMessage = async (req: Request, res: Response) => {
         },
       });
     }
+    startStage("response");
     return res.status(201).json({
       success: true, answer, chatId: chatId ?? newChat?.id, newChat,
     });
   } catch (error) {
     console.error("Chat request failed", error);
     return res.status(500).json({ success: false, message: "Could not generate or save the answer" });
+  } finally {
+    startStage("done");
+    console.info("[RAG] Query", {
+      status: res.statusCode,
+      totalMs: Math.round(performance.now() - started),
+      stagesMs: timings,
+    });
   }
 };
