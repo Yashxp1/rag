@@ -8,6 +8,14 @@ The server keeps originals on disk and stores extracted chunks, chat history, an
 
 The API has no authentication or per-user isolation. Use it within a trusted workspace and choose files you can send to the configured services.
 
+## Inspect an answer
+
+Choose Top K (1 to 10, default 5) beside the composer. Open **Inspect retrieval** below a new answer to review its ranked passages, similarity scores and inference timings. Copy the snapshot as JSON using the copy button in the panel. Saved chats retain the exact passages sent with each new answer, including after the index changes. Older replies have no snapshot. The time shown ends before the database write. More passages and longer chats can exceed the context window.
+
+Both chat POST routes accept an optional integer `topK` and return `inspection`. Apply migrations and regenerate Prisma when updating an existing checkout. Treat stored snapshots and exports as document content, since they contain complete excerpts.
+
+See the [NovaTech HR policy evaluation guide](server/evaluation/README.md).
+
 ## Run locally
 
 ### 1. Prepare the services
