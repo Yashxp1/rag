@@ -25,7 +25,33 @@ export interface DocumentItem {
   }>;
 }
 
+export interface Inspection {
+  topK: number;
+  embeddingModel: string;
+  timeToAnswerMs: number;
+  stagesMs: { embedding: number; pinecone: number; ollama: number };
+  inference: {
+    model: string;
+    contextWindow: number;
+    thinking: boolean;
+    loadMs: number;
+    promptMs: number;
+    generationMs: number;
+    promptTokens: number;
+    generatedTokens: number;
+  };
+  sources: {
+    rank: number;
+    fileName: string | null;
+    chunkId: string;
+    documentId: string | null;
+    score: number | null;
+    text: string;
+  }[];
+}
+
 export interface MessageItem {
+  inspection?: Inspection | null;
   id: string;
   role: "USER" | "ASSISTANT";
   content: string;
