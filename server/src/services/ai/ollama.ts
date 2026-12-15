@@ -22,10 +22,16 @@ export const ollamaModel = async (
       : [];
 
   const response = await ollamaApi.chat({
-    model: process.env.OLLAMA_MODEL || "gemma3:4b",
-    options: {
-      num_ctx: 16384,
-    },
+    ...(images.length
+      ? {
+          model: process.env.OLLAMA_MODEL || "gemma3:4b",
+          options: { num_ctx: 16384 },
+        }
+      : {
+          model: process.env.OLLAMA_CHAT_MODEL || "qwen3.5:2b",
+          think: false,
+          options: { num_ctx: 4096 },
+        }),
     messages: [
       {
         role: "system",
@@ -37,5 +43,15 @@ export const ollamaModel = async (
       { role: "user", content: question, images },
     ],
   });
+  if (!images.length) {
+    console.info("[RAG] Ollama", {
+      model: response.model,
+      loadMs: Math.round(response.load_duration / 1e6),
+      promptMs: Math.round(response.prompt_eval_duration / 1e6),
+      generationMs: Math.round(response.eval_duration / 1e6),
+      promptTokens: response.prompt_eval_count,
+      generatedTokens: response.eval_count,
+    });
+  }
   return response.message.content;
 };
