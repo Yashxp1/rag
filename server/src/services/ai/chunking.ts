@@ -2,6 +2,13 @@ import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { prisma } from "../../config/prisma";
 
 
+export function splitChunks(text: string) {
+  return new RecursiveCharacterTextSplitter({
+    chunkSize: 1000,
+    chunkOverlap: 200,
+  }).splitText(text);
+}
+
 export const textSplitting = async (text: string, documentId: string) => {
   try {
     if (!text || !text.trim()) {
@@ -9,12 +16,7 @@ export const textSplitting = async (text: string, documentId: string) => {
       return [];
     }
 
-    const splitter = new RecursiveCharacterTextSplitter({
-      chunkSize: 1000,
-      chunkOverlap: 200,
-    });
-
-    const chunks = await splitter.splitText(text);
+    const chunks = await splitChunks(text);
 
     if (!chunks || chunks.length === 0) {
       console.warn(`[Chunking] Splitter returned 0 chunks for document ${documentId}`);
