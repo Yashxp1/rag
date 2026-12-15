@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { Request, Response } from "express";
 
 const mockPrisma = {
@@ -155,5 +155,27 @@ describe("chat.controller", () => {
     expect(mockPrisma.chat.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ chatDocuments: { create: [{ documentId: "doc-1" }] } }),
     });
+  });
+
+  test("reports query timings without logging question, passages or answer", async () => {
+    const log = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await sendMessage({ body: { message: "private question" } } as Request, createMockRes());
+      expect(log).toHaveBeenCalledWith("[RAG] Query", {
+        status: 201,
+        totalMs: expect.any(Number),
+        stagesMs: expect.objectContaining({
+          history: expect.any(Number),
+          documents: expect.any(Number),
+          embedding: expect.any(Number),
+          pinecone: expect.any(Number),
+          ollama: expect.any(Number),
+          save: expect.any(Number),
+        }),
+      });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/private question|passage|mocked reply/);
+    } finally {
+      log.mockRestore();
+    }
   });
 });
