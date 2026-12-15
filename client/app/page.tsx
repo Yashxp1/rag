@@ -32,6 +32,8 @@ import { DEFAULT_SERVER_URL, executeApiCall, type RequestOptions } from "./api";
 import type { ApiCallLog, ChatItem, DocumentItem } from "./types";
 import { ApiConsoleSection } from "./components/ApiConsoleSection";
 import { Brand, CopyButton, Modal } from "./components/Shared";
+import { Inspector } from "./components/Inspector";
+import type { Inspection, MessageItem } from "./types";
 import { Landscape } from "./components/Landscape";
 
 type Panel =
@@ -41,7 +43,7 @@ type Panel =
   | "Search chats"
   | "Name a chat"
   | "File details";
-type Message = { role: "USER" | "ASSISTANT"; content: string };
+type Message = Pick<MessageItem, "role" | "content" | "inspection">;
 const prompts = [
   {
     label: "Summarize",
@@ -87,6 +89,7 @@ function Workspace({
   const [active, setActive] = useState("");
   const [links, setLinks] = useState<string[]>([]);
   const [lines, setLines] = useState<Message[]>([]);
+  const [topK, setTopK] = useState(5);
   const [draft, setDraft] = useState("");
   const [operation, setOperation] = useState("");
   const [error, setError] = useState("");
@@ -289,14 +292,14 @@ function Workspace({
       return;
     }
     void run("Thinking", async () => {
-      const response = await call<{ answer: string; chatId: string }>(
+      const response = await call<{ answer: string; chatId: string; inspection?: Inspection }>(
         active ? "chat/" + encodeURIComponent(active) : "chat",
-        { method: "POST", body: { message: text } },
+        { method: "POST", body: { message: text, topK } },
       );
       setLines((old) => [
         ...old,
         { role: "USER", content: text },
-        { role: "ASSISTANT", content: response.answer },
+        { role: "ASSISTANT", content: response.answer, inspection: response.inspection },
       ]);
       if (!active) {
         setActive(response.chatId);
@@ -463,7 +466,7 @@ function Workspace({
               <div className="column" role="log">
                 {[
                   ...lines,
-                  ...(sending ? [{ role: "USER", content: draft }] : []),
+                  ...(sending ? [{ role: "USER" as const, content: draft }] : []),
                 ].map((m, i) =>
                   m.role === "USER" ? (
                     <div key={i} className="userLine">
@@ -480,6 +483,7 @@ function Workspace({
                           {m.content}
                         </Markdown>
                       </div>
+                      {m.inspection && <Inspector data={m.inspection} />}
                       <CopyButton value={m.content} label="Copy answer" />
                     </article>
                   ),
@@ -588,6 +592,12 @@ function Workspace({
                   {active ? "Sources" : "All files"}
                   <ChevronDown />
                 </button>
+                <label className="topK" title="Maximum passages to retrieve for the next question">
+                  Top K
+                  <select value={topK} disabled={busy} onChange={e => setTopK(Number(e.target.value))}>
+                    {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+                  </select>
+                </label>
                 <button
                   className="send"
                   disabled={!draft.trim() || busy || waiting}

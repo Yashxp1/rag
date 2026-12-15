@@ -775,3 +775,57 @@ details[open] summary svg {
     padding-bottom: 12px;
   }
 }
+
+.topK, .inspectionHeading, .inspection dl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.topK, .inspection {
+  font-size: 13px;
+  color: var(--muted);
+}
+.topK select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px;
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+}
+.inspection {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--side);
+  padding: 0 16px;
+  overflow-wrap: anywhere;
+}
+.inspection summary {
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 500;
+}
+.inspection summary::marker { color: var(--accent); }
+.inspectionHeading { justify-content: space-between; }
+.inspection strong, .inspection dd { color: var(--ink); }
+.inspection p { margin-bottom: 12px; }
+.inspection dl { gap: 20px; margin-bottom: 10px; }
+.inspection dd { font-size: 16px; font-variant-numeric: tabular-nums; }
+.inspection section { border-top: 1px solid var(--line); padding: 14px 0; }
+.inspection blockquote {
+  white-space: pre-wrap;
+  color: var(--ink);
+  background: var(--paper);
+  padding: 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  line-height: 1.6;
+}
+@media (max-width: 490px) {
+  .tools { flex-wrap: wrap; }
+  .tools .attach { font-size: 0; gap: 0; }
+  .topK { gap: 4px; }
+}

@@ -230,12 +230,13 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     requestBody: JSON.stringify(
       {
         message: "Summarize the key findings from the uploaded document",
+        topK: 5,
       },
       null,
       2,
     ),
     description:
-      "Send a question. Omit the optional chatId to start a chat with all ready files. Returns 409 if no context is available.",
+      "Returns an inspection with evidence and timings. Optional topK accepts 1 to 10 (default 5). Omit the optional chatId to start a chat with all ready files. Returns 409 if no context is available.",
     responseSample: JSON.stringify(
       {
         success: true,
@@ -259,12 +260,13 @@ export const AVAILABLE_API_ROUTES: ApiRouteInfo[] = [
     requestBody: JSON.stringify(
       {
         message: "Explain point 2 in more detail",
+        topK: 5,
       },
       null,
       2,
     ),
     description:
-      "Ask about linked files with the last ten messages as history.",
+      "Ask about linked files with the last ten messages as history. Optional topK accepts 1 to 10 (default 5). Returns an inspection with evidence and timings.",
     responseSample: JSON.stringify(
       {
         success: true,
