@@ -1,8 +1,6 @@
 import type { Request, Response } from "express";
-import { indexQuery } from "../lib/search-vectors";
-import { createEmbeddings } from "../services/ai/embeddings";
+import { runQuery } from "../services/ai/query";
 import { prisma } from "../config/prisma";
-import { ollamaModel } from "../services/ai/ollama";
 
 export const createChat = async (req: Request, res: Response) => {
   try {
@@ -129,6 +127,11 @@ export const sendMessage = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "Invalid message or chat ID" });
     }
 
+    const topK = req.body?.topK === undefined ? 5 : req.body.topK;
+    if (!Number.isInteger(topK) || topK < 1 || topK > 10) {
+      return res.status(400).json({ success: false, message: "topK must be an integer from 1 to 10" });
+    }
+
     startStage("history");
     const chat = chatId ? await prisma.chat.findUnique({
       where: { id: chatId },
@@ -165,25 +168,20 @@ export const sendMessage = async (req: Request, res: Response) => {
       role: m.role === "USER" ? "user" as const : "assistant" as const,
       content: m.content,
     }));
-    startStage("embedding");
-    const embedding = await createEmbeddings(message);
-    startStage("pinecone");
-    const result = await indexQuery(embedding, ids);
-    const passages = result.matches.flatMap(match => {
-      const text = match.metadata?.text;
-      return typeof text === "string" && text.trim() ? [text] : [];
-    });
-    if (!passages.length) {
+    const result = await runQuery(message, history, ids, topK, startStage);
+    if (!result) {
       return res.status(409).json({ success: false, message: "No indexed text found. Retry after indexing finishes." });
     }
-    startStage("ollama");
-    const answer = (await ollamaModel(message, history, passages.join("\n\n"))).trim();
-    if (!answer) throw new Error("Empty model response");
-
     startStage("save");
+    const { answer, sources, inference, embeddingModel } = result;
+    const inspection = {
+      sources, topK, inference, embeddingModel,
+      stagesMs: { ...timings },
+      timeToAnswerMs: Math.round(stageStart - started),
+    };
     const messages = [
       { role: "USER" as const, content: message },
-      { role: "ASSISTANT" as const, content: answer },
+      { role: "ASSISTANT" as const, content: answer, inspection },
     ];
     let newChat = null;
     if (chatId) {
@@ -199,7 +197,7 @@ export const sendMessage = async (req: Request, res: Response) => {
     }
     startStage("response");
     return res.status(201).json({
-      success: true, answer, chatId: chatId ?? newChat?.id, newChat,
+      success: true, answer, inspection, chatId: chatId ?? newChat?.id, newChat,
     });
   } catch (error) {
     console.error("Chat request failed", error);

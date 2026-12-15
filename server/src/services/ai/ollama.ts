@@ -10,7 +10,9 @@ const ollamaApi = new Ollama({
   host: process.env.OLLAMA_URI,
 });
 
-export const ollamaModel = async (
+const chatOptions = { think: false, options: { num_ctx: 4096 } };
+
+const generate = async (
   question: string,
   history: ChatHistoryMessage[] = [],
   context?: string,
@@ -29,8 +31,7 @@ export const ollamaModel = async (
         }
       : {
           model: process.env.OLLAMA_CHAT_MODEL || "qwen3.5:2b",
-          think: false,
-          options: { num_ctx: 4096 },
+          ...chatOptions,
         }),
     messages: [
       {
@@ -43,15 +44,25 @@ export const ollamaModel = async (
       { role: "user", content: question, images },
     ],
   });
-  if (!images.length) {
-    console.info("[RAG] Ollama", {
-      model: response.model,
-      loadMs: Math.round(response.load_duration / 1e6),
-      promptMs: Math.round(response.prompt_eval_duration / 1e6),
-      generationMs: Math.round(response.eval_duration / 1e6),
-      promptTokens: response.prompt_eval_count,
-      generatedTokens: response.eval_count,
-    });
-  }
-  return response.message.content;
+  return response;
 };
+
+export async function answerQuestion(question: string, history: ChatHistoryMessage[], context: string) {
+  const response = await generate(question, history, context);
+  const inference = {
+    contextWindow: chatOptions.options.num_ctx,
+    thinking: chatOptions.think,
+    model: response.model,
+    loadMs: Math.round(response.load_duration / 1e6),
+    promptMs: Math.round(response.prompt_eval_duration / 1e6),
+    generationMs: Math.round(response.eval_duration / 1e6),
+    promptTokens: response.prompt_eval_count,
+    generatedTokens: response.eval_count,
+  };
+  console.info("[RAG] Ollama", inference);
+  return { answer: response.message.content.trim(), inference };
+}
+
+export async function ollamaModel(...args: Parameters<typeof generate>) {
+  return (await generate(...args)).message.content;
+}

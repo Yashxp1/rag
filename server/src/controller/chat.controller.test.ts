@@ -23,17 +23,18 @@ mock.module("../config/prisma", () => ({
   prisma: mockPrisma,
 }));
 
-mock.module("../lib/search-vectors", () => ({
-  indexQuery: mock(async () => ({ matches: [{ metadata: { text: "passage" } }] })),
-}));
+const search = mock(async () => ({ matches: [
+  { id: "doc-1_0", score: 0.87, metadata: { source: "sample.txt", documentId: "doc-1", text: "passage" } },
+] }));
+mock.module("../lib/search-vectors", () => ({ indexQuery: search }));
 
 mock.module("../services/ai/embeddings", () => ({
   createEmbeddings: mock(async () => [0.1, 0.2, 0.3]),
 }));
 
-const model = mock(async () => "mocked reply");
+const model = mock(async () => ({ answer: "mocked reply", inference: { model: "test" } }));
 mock.module("../services/ai/ollama", () => ({
-  ollamaModel: model,
+  answerQuestion: model,
 }));
 
 const { sendMessage, createChat, getChatMessages, attachDocumentToChat } =
@@ -109,6 +110,31 @@ describe("chat.controller", () => {
       message: "chatId and documentId are required",
     });
     expect(mockPrisma.chatDocument.upsert).not.toHaveBeenCalled();
+  });
+
+  test.each([0, 11, 1.5, "5", null])("rejects invalid topK %p", async topK => {
+    const res = createMockRes();
+    await sendMessage({ body: { message: "question", topK } } as Request, res);
+    expect(res.statusCode).toBe(400);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  test("saves exactly the inspection returned to the client", async () => {
+    const res = createMockRes();
+    await sendMessage({ body: { message: "question", topK: 3 } } as Request, res);
+    expect(search).toHaveBeenLastCalledWith([0.1, 0.2, 0.3], ["doc-1"], 3, undefined);
+    const { inspection } = res.body as { inspection: unknown };
+    expect(inspection).toMatchObject({
+      topK: 3, inference: { model: "test" }, timeToAnswerMs: expect.any(Number),
+      sources: [{ rank: 1, score: 0.87, chunkId: "doc-1_0", documentId: "doc-1", fileName: "sample.txt", text: "passage" }],
+      stagesMs: { ollama: expect.any(Number) },
+    });
+    expect(mockPrisma.chat.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ messages: { create: [
+        { role: "USER", content: "question" },
+        { role: "ASSISTANT", content: "mocked reply", inspection },
+      ] } }),
+    });
   });
 
   test("rejects blank messages before retrieval", async () => {

@@ -53,6 +53,7 @@ model Message {
   id      String @id @default(cuid())
   role    Role
   content String
+  inspection Json?
 
   chatId    String
   chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)

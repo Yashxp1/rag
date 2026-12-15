@@ -3,6 +3,8 @@ import { index } from "./pinecone";
 export const indexQuery = async (
   vectors: number[],
   documentIds: string[],
+  topK = 5,
+  namespace?: string,
 ) => {
   if (documentIds.length === 0) {
     return { matches: [] };
@@ -10,9 +12,10 @@ export const indexQuery = async (
 
   const filter = { documentId: { $in: documentIds } };
 
-  const queryResponse = await index.query({
+  const target = namespace ? index.namespace(namespace) : index;
+  const queryResponse = await target.query({
     vector: vectors,
-    topK: 5,
+    topK,
     includeValues: false,
     includeMetadata: true,
     filter,
