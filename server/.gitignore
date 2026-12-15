@@ -12,17 +12,17 @@ coverage
 
 # logs
 logs
-_.log
-report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+*.log
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+.env.*
+!.env.example
+!.env.template
 
 # caches
+*.traineddata
 .eslintcache
 .cache
 *.tsbuildinfo
@@ -38,3 +38,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 p.md
 temp
 /uploads/
+
+# Local evaluation results. Keep source PDFs and questions in Git.
+/evaluation/runs/
